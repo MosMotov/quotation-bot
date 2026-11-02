@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/knowledge">กลับไปสินค้าทั้งหมด</a></p>
+<p>{{ product.brand or '' }} · {{ product.model or 'ไม่ระบุรุ่น' }} · {{ product.manufacturer_part_number or 'ไม่ระบุ Part number' }}</p>
+{% if product.identity_scope %}
+<h2>รุ่นย่อยและอุปกรณ์ที่รวมในชุด</h2>
+<dl>{% for key, value in product.identity_scope.items() %}<dt>{{ 'เครื่องเดโม' if key == 'demo_unit' else key|replace('_', ' ') }}</dt><dd>{{ 'ใช่' if value is sameas true else 'ไม่ใช่' if value is sameas false else value }}</dd>{% endfor %}</dl>
+{% endif %}
+<h2>สถานะค้นหาเอกสาร</h2>
+{% if research_available %}
+<form method="post" action="/knowledge/{{ product.id }}/research">
+<input type="hidden" name="request_id" value="{{ research_request_id }}">
+<button type="submit">ค้นเอกสารเพิ่มเติม</button></form>
+<p>หากมีงานค้างอยู่ ระบบจะใช้รอบนั้นต่อ การค้นเอกสารไม่ใช่การยืนยันว่าสเปกถูกต้อง</p>
+{% else %}<p>สั่งค้นได้เฉพาะสินค้าปัจจุบันในหมวดที่เปิดใช้งานการค้นเอกสาร</p>{% endif %}
+<table><thead><tr><th>งาน</th><th>สถานะ</th><th>จำนวนครั้ง</th><th>เหตุขัดข้อง</th></tr></thead><tbody>
+{% set job_labels = {'DISCOVER_PRODUCT_DOCUMENTS': 'ค้นหาเอกสาร', 'ANALYSE_PRODUCT_DOCUMENT': 'อ่านและตรวจเอกสาร'} %}
+{% set status_labels = {'PENDING': 'รอทำงาน', 'RUNNING': 'กำลังทำงาน', 'SUCCEEDED': 'เสร็จแล้ว', 'FAILED': 'ไม่สำเร็จ', 'RETRY': 'รอลองใหม่'} %}
+{% for job in jobs %}<tr><td>{{ job_labels.get(job.job_type, 'งานข้อมูลสินค้า') }}</td><td>{{ status_labels.get(job.status, job.status) }}</td><td>{{ job.attempt_count }}</td><td>{{ job.last_error or '—' }}</td></tr>
+{% else %}<tr><td colspan="4">ยังไม่มีงานค้นหาเอกสารสำหรับสินค้านี้</td></tr>{% endfor %}</tbody></table>
+{% set event_labels = {'RESEARCH_DISCOVERED': 'พบลิงก์เอกสาร กำลังตรวจเนื้อหา', 'RESEARCH_NO_DOCUMENTS': 'ค้นไม่พบเอกสาร', 'RESEARCH_IDENTITY_REQUIRED': 'ต้องระบุรุ่นหรือ Part number ก่อนค้นต่อ', 'RESEARCH_DOCUMENT_UNAVAILABLE': 'อ่านเอกสารไม่สำเร็จ', 'RESEARCH_DOCUMENT_ANALYSED': 'อ่านเอกสารแล้ว'} %}
+{% for event in events %}<p>{{ event_labels.get(event.event_type, 'อัปเดตข้อมูลสินค้า') }} · {{ event.created_at|bangkok_datetime }}
+{% if event.payload_json.reason %}<br>{{ event.payload_json.reason }}{% endif %}
+{% if event.payload_json.outcome == 'REVIEW_REQUIRED' %}<br>มีสเปกรอตรวจยืนยัน{% elif event.payload_json.outcome == 'NO_VERIFIABLE_FACTS' %}<br>ยังไม่มีสเปกที่ยืนยันได้จากเอกสารนี้{% endif %}
+{% for unresolved in event.payload_json.get('unresolved', []) %}<br>{{ unresolved }}{% endfor %}</p>
+{% if event.event_type == 'RESEARCH_DISCOVERY_USAGE' %}
+<details><summary>การค้นหาลิงก์เอกสาร</summary>
+<p>{{ event.payload_json.query }}</p>
+<p>{{ event.payload_json.provider }} · {{ event.payload_json.duration_ms }} ms · {{ event.payload_json.status }}{% if event.payload_json.error_code %} · {{ event.payload_json.error_code }}{% endif %}</p>
+<p>ลิงก์ที่พบ: {{ event.payload_json.result_count if event.payload_json.result_count is not none else 'ไม่มีข้อมูล' }} · ยังไม่ใช่สเปกที่ตรวจยืนยัน</p>
+<p>บันทึกการเรียกค้นในโปรแกรม รวมกรณีขัดข้องก่อนส่งคำขอ ค่าใช้จ่ายจริงและเครดิตที่ใช้ไม่มีข้อมูล</p>
+</details>
+{% endif %}
+{% if event.event_type == 'RESEARCH_MODEL_USAGE' %}
+<details><summary>การใช้โมเดลในงานอ่านเอกสาร</summary>
+<table><thead><tr><th>ขั้นตอน / โมเดล</th><th>เวลา (ms)</th><th>Input tokens</th><th>Cached input tokens</th><th>Output tokens</th><th>ผลการเรียก</th></tr></thead><tbody>
+{% for call in event.payload_json.executions %}<tr>
+<td>{{ {'DatasheetAnalysis': 'อ่านสเปก', 'FactVerdicts': 'ตรวจยืนยัน'}.get(call.operation, call.operation) }} / {{ call.model }}</td>
+<td>{{ call.duration_ms }}</td>
+{% for key in ['input_tokens', 'cached_input_tokens', 'output_tokens'] %}<td>{{ call.tokens[key] if call.tokens[key] is not none else 'ไม่มีข้อมูล' }}</td>{% endfor %}
+<td>{{ call.process_outcome }}</td></tr>{% endfor %}</tbody></table>
+<p>ค่าใช้จ่ายจริง: ไม่มีข้อมูลจาก CLI · Cached input เป็นส่วนหนึ่งของ Input ไม่บวกซ้ำ ผลการเรียกสำเร็จไม่ได้หมายความว่าสเปกผ่านการยืนยัน บันทึกเฉพาะการเรียกที่ระบบเก็บข้อมูลได้ ไม่ใช่ยอดเรียกเก็บเงินทั้งหมด</p>
+</details>{% endif %}{% endfor %}
+<h2>สเปกที่ตรวจแล้ว</h2>
+<table><thead><tr><th>สเปก</th><th>ค่า</th><th>สถานะ</th></tr></thead><tbody>
+{% for key, fact in facts.items() %}<tr><td>{{ key }}</td><td>{{ fact.value if fact.value is not none else '—' }} {{ fact.unit or '' }}</td><td>{{ fact.status }}</td></tr>
+{% else %}<tr><td colspan="3">ยังไม่มีสเปกที่ยืนยันแล้ว</td></tr>{% endfor %}</tbody></table>
+<h2>ตรวจหลักฐาน</h2>
+<p>ตรวจว่าค่าตรงกับรุ่น คอลัมน์ในตาราง หน่วย และเงื่อนไขการใช้งาน ก่อนยืนยัน สเปกที่ขัดแย้งกันจะยังไม่ใช้ยืนยันว่าสินค้าผ่านเงื่อนไข</p>
+{% for assertion, section, version, document in evidence %}
+<section class="panel" id="assertion-{{ assertion.id }}" style="overflow-wrap:anywhere">
+<h3>{{ assertion.attribute_key }}: {{ assertion.value_json }} {{ assertion.unit or '' }}</h3>
+<p>สถานะ: <strong>{{ assertion.status }}</strong> · {{ 'เอกสารปัจจุบัน' if version.is_current else 'เอกสารเวอร์ชันเก่า' }}</p>
+{% set review = reviews.get(assertion.id) %}{% if review %}<p>{{ 'Codex ตรวจหลักฐาน' if review.actor_type == 'MODEL' else 'ผู้ใช้ตรวจหลักฐาน' }}:
+{{ review.payload_json.note or review.payload_json.get('verdict', {}).get('reason', '') }}</p>{% endif %}
+<p><a href="{{ document.source_url }}" target="_blank" rel="noopener noreferrer">แหล่งข้อมูล</a> ·
+<a href="/knowledge/documents/{{ version.id }}/download">ดาวน์โหลดเอกสารที่ใช้ตรวจ</a> · หน้า {{ section.page_number or '—' }}</p>
+<p>หลักฐานสเปก:</p><blockquote>{{ assertion.evidence_quote }}</blockquote>
+{% set identity_section = identity_sections.get(assertion.applicability.get('identity_section_id', section.id)) %}
+<p>หลักฐานรุ่น · หน้า {{ identity_section.page_number or '—' }}:</p><blockquote>{{ assertion.identity_quote }}</blockquote>
+{% if identity_section.id != section.id %}
+<details><summary>อ่านข้อความส่วนที่ระบุรุ่น</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ identity_section.content }}</pre></details>
+{% endif %}
+<p>ขอบเขตการใช้: {% if assertion.applicability.explanation %}{{ assertion.applicability.explanation }}{% else %}{% for key, value in assertion.applicability.items() %}{{ key }}: {{ value }}{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</p>
+{% if section.heading %}<p>{{ section.heading }}</p>{% endif %}
+<details><summary>อ่านข้อความต้นฉบับทั้งส่วน</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ section.content }}</pre></details>
+<form action="/knowledge/assertions/{{ assertion.id }}/review" method="post">
+<input type="hidden" name="expected_status" value="{{ assertion.status }}">
+<label for="note-{{ assertion.id }}">เหตุผลการตรวจ</label>
+<textarea id="note-{{ assertion.id }}" name="note" required maxlength="2000"></textarea>
+{% if version.is_current %}<button name="decision" value="accept" type="submit">ยืนยันสเปกตรงรุ่น</button>{% endif %}
+<button name="decision" value="reject" type="submit">ปฏิเสธข้อมูลนี้</button>
+</form></section>
+{% else %}<p>ยังไม่มีหลักฐานที่สกัดจากเอกสาร</p>{% endfor %}
+{% if has_more %}<a href="?before_id={{ evidence[-1][0].id }}">หลักฐานก่อนหน้า</a>{% endif %}
+{% endblock %}

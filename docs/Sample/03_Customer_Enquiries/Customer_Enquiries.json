@@ -1,0 +1,37 @@
+[
+  {
+    "request_id": "ENQ-001",
+    "customer_name": "Synthetic customer",
+    "from": "customer@example.invalid",
+    "subject": "Synthetic demonstration enquiry",
+    "body": "Core Ultra 7 32GB 512GB Windows 11 Pro business notebook"
+  },
+  {
+    "request_id": "ENQ-002",
+    "customer_name": "Synthetic customer",
+    "from": "customer@example.invalid",
+    "subject": "Synthetic demonstration enquiry",
+    "body": "Core Ultra 7 32GB 512GB Windows 11 Pro business notebook"
+  },
+  {
+    "request_id": "ENQ-003",
+    "customer_name": "Synthetic customer",
+    "from": "customer@example.invalid",
+    "subject": "Synthetic demonstration enquiry",
+    "body": "Core Ultra 7 32GB 512GB Windows 11 Pro business notebook"
+  },
+  {
+    "request_id": "ENQ-004",
+    "customer_name": "Synthetic customer",
+    "from": "customer@example.invalid",
+    "subject": "Synthetic demonstration enquiry",
+    "body": "Core Ultra 7 32GB 512GB Windows 11 Pro business notebook"
+  },
+  {
+    "request_id": "ENQ-005",
+    "customer_name": "Synthetic customer",
+    "from": "customer@example.invalid",
+    "subject": "Synthetic demonstration enquiry",
+    "body": "Core Ultra 7 32GB 512GB Windows 11 Pro business notebook"
+  }
+]

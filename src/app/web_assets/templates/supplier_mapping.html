@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% block content %}
+<p><a href="/supplier-mappings">รายการรอตรวจทั้งหมด</a></p>
+<p>Supplier #{{ mapping.supplier_id }} · {{ mapping.sku_normalized }} · {{ mapping.mapping_status }}</p>
+<blockquote>{{ mapping.description or 'ไม่มีคำอธิบายจาก supplier' }}</blockquote>
+{% if mapping.mapping_evidence.get('review_invalidated') %}
+<p><strong>การยืนยันเดิมใช้กับรายการล่าสุดไม่ได้ กรุณาตรวจรุ่น ภูมิภาค และของที่รวมในชุดอีกครั้ง</strong></p>
+<p>คำอธิบายที่ใช้ยืนยันครั้งก่อน: {{ mapping.mapping_evidence.get('reviewed_description') or 'ไม่มีหลักฐานเดิมให้ตรวจ' }}</p>
+{% endif %}
+{% if suggested_ids %}<p>พบรหัสหรือข้อความที่อ้างถึงสินค้า {{ suggested_ids|length }} รุ่น แสดงรายการเหล่านี้ก่อนเพื่อให้ตรวจ configuration; ข้อความอาจกล่าวถึงอุปกรณ์เสริมหรือสินค้าที่ใช้ร่วมกัน จึงยังไม่ถือเป็นการยืนยันรุ่น</p>{% endif %}
+{% if mapping.product_id %}<p><a href="/knowledge/{{ mapping.product_id }}">สินค้าที่จับคู่ไว้ปัจจุบัน</a></p>{% endif %}
+<p>ตรวจยี่ห้อ รุ่น Part number และ configuration ให้ตรงกันก่อนจับคู่ การจับคู่ช่วยรวมสเปกและสต็อกของสินค้าเดียวกัน โดยไม่แก้ราคาและ SKU ต้นฉบับ</p>
+<form method="get"><label for="q">ค้นหาสินค้าใน catalogue</label><input id="q" name="q" value="{{ q }}" maxlength="100"><button>ค้นหา</button></form>
+{% if more %}<p>แสดง 50 รายการแรก ระบุชื่อรุ่นให้เจาะจงขึ้นเพื่อค้นหารายการอื่น</p>{% endif %}
+<form action="/supplier-mappings/{{ mapping.id }}/review" method="post">
+<input type="hidden" name="observation_id" value="{{ mapping.latest_observation_id }}">
+<input type="hidden" name="mapping_token" value="{{ mapping_token }}">
+<div class="table-wrap"><table><thead><tr><th>เลือก</th><th>สินค้า</th><th>ยี่ห้อ / รุ่น</th><th>Part number</th></tr></thead><tbody>
+{% for product in products %}<tr><td><input aria-label="เลือก {{ product.name or product.model }}" type="radio" name="product_id" value="{{ product.id }}" required></td><td>{{ product.name or product.category }}{% if product.identity_scope %}<ul>{% for key, value in product.identity_scope.items() %}<li>{{ 'เครื่องเดโม' if key == 'demo_unit' else key|replace('_', ' ') }}: {{ 'ใช่' if value is sameas true else 'ไม่ใช่' if value is sameas false else value }}</li>{% endfor %}</ul>{% endif %}</td><td>{{ product.brand or '' }} / {{ product.model or '' }}</td><td>{{ product.manufacturer_part_number or '—' }}</td></tr>{% endfor %}
+</tbody></table></div>
+<label><input type="radio" name="product_id" value="0" required>ยังยืนยันรุ่นไม่ได้ / ยกเลิกการจับคู่เดิม</label>
+<label for="note">เหตุผลและหลักฐานที่ใช้ตรวจ</label><textarea id="note" name="note" required maxlength="2000"></textarea>
+<button type="submit">บันทึกผลตรวจการจับคู่</button>
+</form>{% endblock %}

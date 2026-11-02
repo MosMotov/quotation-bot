@@ -1,0 +1,8 @@
+{
+  "python": "3.14.5",
+  "platform": "Windows",
+  "architecture": "64bit",
+  "playwright": "1.63.0",
+  "chromium": "153.0.8010.12",
+  "build_backend": "setuptools==80.9.0"
+}

@@ -1,0 +1,121 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-quotation}
+      POSTGRES_USER: ${POSTGRES_USER:-quotation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}
+    ports:
+      - "5432:5432"
+    volumes:
+      - ${DEMO_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
+      - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-create-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-quotation} -d ${POSTGRES_DB:-quotation}"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-quotation}:${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}@postgres:5432/${POSTGRES_DB:-quotation}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mock-quotation:
+    build: .
+    command: ["uvicorn", "mock_quotation.main:app", "--host", "0.0.0.0", "--port", "8010"]
+    environment:
+      MOCK_QUOTATION_DB: /data/mock-quotation.sqlite3
+    ports:
+      - "8010:8010"
+    volumes:
+      - ${DEMO_DATA_DIR:-./data}/mock:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  telegram-worker:
+    profiles: ["telegram"]
+    build: .
+    command: ["quotation-telegram-worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-quotation}:${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}@postgres:5432/${POSTGRES_DB:-quotation}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+      TELEGRAM_ALLOWED_CHAT_ID: ${TELEGRAM_ALLOWED_CHAT_ID:-}
+      TELEGRAM_POLL_TIMEOUT_SECONDS: ${TELEGRAM_POLL_TIMEOUT_SECONDS:-30}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
+      TELEGRAM_DATA_DIR: /data/telegram
+    volumes:
+      - ${DEMO_DATA_DIR:-./data}/telegram:/data/telegram
+    depends_on:
+      postgres:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  gmail-worker:
+    profiles: ["gmail"]
+    build: .
+    command: ["quotation-gmail-worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-quotation}:${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}@postgres:5432/${POSTGRES_DB:-quotation}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USER_ID: ${TELEGRAM_ALLOWED_USER_ID:-}
+      TELEGRAM_ALLOWED_CHAT_ID: ${TELEGRAM_ALLOWED_CHAT_ID:-}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8000}
+      TELEGRAM_DATA_DIR: /data/telegram
+      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}
+      GMAIL_CLIENT_ID_FILE: ${GMAIL_CLIENT_ID_FILE:-}
+      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+      GMAIL_CLIENT_SECRET_FILE: ${GMAIL_CLIENT_SECRET_FILE:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      GMAIL_REFRESH_TOKEN_FILE: ${GMAIL_REFRESH_TOKEN_FILE:-}
+      GMAIL_USER_ID: ${GMAIL_USER_ID:-me}
+      GMAIL_QUERY: ${GMAIL_QUERY:-in:inbox}
+      GMAIL_POLL_INTERVAL_SECONDS: ${GMAIL_POLL_INTERVAL_SECONDS:-5}
+      GMAIL_MAX_BACKOFF_SECONDS: ${GMAIL_MAX_BACKOFF_SECONDS:-60}
+      GMAIL_ATTACHMENT_DIR: /data/gmail/attachments
+    volumes:
+      - ${DEMO_DATA_DIR:-./data}/telegram:/data/telegram
+      - ${DEMO_DATA_DIR:-./data}/gmail:/data/gmail
+      - ${GMAIL_SECRETS_DIR:-./secrets}:/run/secrets/gmail:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  job-worker:
+    build: .
+    command: ["quotation-job-worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-quotation}:${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}@postgres:5432/${POSTGRES_DB:-quotation}
+      QUOTATION_PROVIDER_URL: http://mock-quotation:8010
+      JOB_POLL_INTERVAL_SECONDS: ${JOB_POLL_INTERVAL_SECONDS:-2}
+      JOB_LEASE_SECONDS: ${JOB_LEASE_SECONDS:-120}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mock-quotation:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+    restart: unless-stopped

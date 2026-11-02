@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/knowledge">ตรวจหลักฐานรายสินค้า</a> · <a href="/supplier-mappings?status=ALL">ตรวจการจับคู่ supplier</a></p>
+<p>นับเฉพาะรุ่นสินค้าที่อยู่ใน catalogue หรือ supplier ปัจจุบัน โดยนับรุ่นเดียวกันครั้งเดียว
+สเปกนับจากเอกสารเวอร์ชันปัจจุบัน ส่วนงานวิจัยนับจากรอบที่สั่งล่าสุดของแต่ละรุ่น</p>
+<p><strong>มีสเปกตรวจแล้วไม่ได้แปลว่าข้อมูลครบทุกเงื่อนไข</strong> สินค้าหนึ่งรุ่นอาจมีทั้งสเปกตรวจแล้วและรายการรอตรวจ
+งานค้นลิงก์สำเร็จยังไม่ได้หมายความว่าอ่านเอกสารหรือยืนยันสเปกสำเร็จ</p>
+<table><thead><tr><th>หมวด</th><th>รุ่นทั้งหมด</th><th>มีสเปก VERIFIED</th><th>ยังไม่มีสเปก VERIFIED</th>
+<th>มีหลักฐานรอตรวจ/ขัดแย้ง</th><th>มีงานรอ/กำลังทำ</th><th>ยังไม่เคยสั่งค้น</th><th>งานล้มเหลวในรอบล่าสุด</th></tr></thead><tbody>
+{% for row in report.categories %}<tr><td>{{ row.category }}</td><td>{{ row.products }}</td><td>{{ row.with_verified }}</td>
+<td>{{ row.without_verified }}</td><td>{{ row.review }}</td><td>{{ row.working }}</td><td>{{ row.unscheduled }}</td><td>{{ row.failed_jobs }}</td></tr>
+{% else %}<tr><td colspan="8">ยังไม่มีสินค้าในชุดข้อมูลปัจจุบัน</td></tr>{% endfor %}
+</tbody><tfoot><tr><th>รวม</th>{% for key in ['products','with_verified','without_verified','review','working','unscheduled','failed_jobs'] %}
+<td>{{ report.totals.get(key, 0) }}</td>{% endfor %}</tr></tfoot></table>
+<p>รายการ supplier ที่ยังจับคู่รุ่นไม่ได้แสดงแยกจากจำนวนรุ่นข้างต้น เพื่อไม่ให้รายการเหล่านี้หายจากการติดตาม</p>
+<ul>{% for status in ['MATCHED','PENDING','CONFLICT'] %}<li><a href="/supplier-mappings?status={{ status }}">{{ status }}: {{ report.mappings.get(status, 0) }} รายการ supplier</a></li>{% endfor %}</ul>
+<p>เปิดหน้าสินค้าเพื่อตรวจเหตุขัดข้อง URL และหลักฐาน งานที่ไม่มีเอกสารหรือระบุรุ่นไม่ได้ยังต้องตรวจต่อ
+ตัวเลขเหล่านี้ไม่ใช่คะแนนความแม่นยำของการค้นหา</p>
+<p><strong>รอบล่าสุดไม่มีงานค้างแต่ยังไม่มีสเปกยืนยัน: {{ report.totals.get('settled_without_verified', 0) }} รุ่น</strong>
+อาจค้นไม่พบเอกสาร อ่านเอกสารไม่ได้ หรือมีหลักฐานรอตรวจ ไม่ได้หมายความว่าสินค้าไม่ตรงคำขอลูกค้า</p>
+{% set filters = {'ALL': 'ทั้งหมด', 'WITHOUT_VERIFIED': 'ยังไม่มีสเปกยืนยัน', 'SETTLED_WITHOUT_VERIFIED': 'ไม่มีงานค้างแต่ยังไม่มีสเปกยืนยัน', 'REVIEW': 'มีหลักฐานรอตรวจ', 'WORKING': 'มีงานรอหรือกำลังทำ', 'FAILED': 'มีงานล้มเหลว', 'UNSCHEDULED': 'ยังไม่เคยสั่งค้น'} %}
+<form method="get" action="/knowledge/coverage"><label for="coverage-state">รายการสินค้า</label>
+<select id="coverage-state" name="state">{% for key, label in filters.items() %}<option value="{{ key }}" {% if report.state == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+<button type="submit">แสดงรายการ</button></form>
+<p>พบ {{ report.matching_count }} รุ่นในกลุ่มที่เลือก แสดงครั้งละไม่เกิน 50 รุ่น</p>
+<table><thead><tr><th>สินค้า / รุ่น</th><th>หมวด</th><th>สถานะหลักฐาน</th><th>งานรอบล่าสุด</th><th>เหตุขัดข้องล่าสุด</th></tr></thead><tbody>
+{% for product in report.products %}<tr><td><a href="/knowledge/{{ product.id }}">{{ product.name or product.model or product.mpn or product.id }}</a><br>{{ product.mpn or '' }}</td>
+<td>{{ product.category }}</td><td>{{ 'มีสเปกยืนยันบางส่วน' if product.with_verified else 'ยังไม่มีสเปกยืนยัน' }}{% if product.review %}<br>มีหลักฐานรอตรวจ/ขัดแย้ง{% endif %}</td>
+<td>{% if product.unscheduled %}ยังไม่เคยสั่งค้น{% elif product.working %}มีงานรอ/กำลังทำ{% else %}ไม่มีงานค้าง{% endif %}{% if product.failed_jobs %}<br>งานล้มเหลว {{ product.failed_jobs }} งาน{% endif %}</td>
+<td>{{ product.last_error or '—' }}</td></tr>{% else %}<tr><td colspan="5">ไม่พบสินค้าในหน้านี้</td></tr>{% endfor %}
+</tbody></table>
+{% if report.has_more %}<p><a href="/knowledge/coverage?state={{ report.state }}&after_id={{ report.next_after_id }}">หน้าถัดไป</a></p>{% endif %}
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/knowledge">กลับคลังความรู้สินค้า</a></p>
+<form method="get"><label for="q">คำค้น / รุ่น / สเปก</label>
+<input id="q" name="q" value="{{ q }}" maxlength="200"><button type="submit">ค้นหา</button></form>
+<p>ค้นทุกคำในข้อความส่วนเดียวกันของเอกสารเวอร์ชันปัจจุบัน รองรับคำอังกฤษและข้อความไทย ใช้ได้ไม่เกิน 20 คำ</p>
+<p>ผลค้นหายังไม่ใช่สเปกที่ยืนยันแล้ว ต้องตรวจรุ่นสินค้าและบริบทในเอกสารก่อนนำไปเสนอราคา</p>
+{% for row in rows %}
+<article>
+<h2><a href="/knowledge/sections/{{ row.section_id }}">{{ row.heading or 'ข้อความจากเอกสาร' }}{% if row.page %} — หน้า {{ row.page }}{% endif %}</a></h2>
+<p>{{ row.excerpt }}</p>
+<p><a href="{{ row.source_url }}" rel="noopener noreferrer" target="_blank">ต้นทาง</a> · เก็บเมื่อ {{ row.fetched_at }} ·
+<a href="/knowledge/documents/{{ row.version_id }}/download">ดาวน์โหลดต้นฉบับ</a></p>
+</article>
+{% else %}{% if q %}<p>ไม่พบข้อความที่ตรงคำค้นในเอกสารที่เก็บไว้ ข้อมูลอาจยังไม่ครบหรือใช้คำเรียกต่างกัน</p>{% endif %}{% endfor %}
+{% if has_more %}<a href="?after_id={{ rows[-1].section_id }}&amp;q={{ q|urlencode }}">หน้าถัดไป</a>{% endif %}
+{% endblock %}

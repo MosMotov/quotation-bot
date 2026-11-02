@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/knowledge/coverage">ภาพรวมความรู้สินค้าและงานที่ยังค้าง</a></p>
+<p><a href="/knowledge/search">ค้นข้อความใน datasheet ที่เก็บไว้</a></p>
+<p>ตรวจสเปกและหลักฐานของสินค้า ก่อนนำไปใช้ค้นหาใน supplier</p>
+<p><a href="/supplier-mappings">ตรวจสินค้า supplier ที่ยังจับคู่รุ่นไม่ได้</a></p>
+<form method="get"><label for="q">ชื่อสินค้า / รุ่น / Part number</label>
+  <input id="q" name="q" value="{{ q }}" maxlength="100"><button type="submit">ค้นหา</button></form>
+<table><thead><tr><th>สินค้า</th><th>ยี่ห้อ</th><th>รุ่น</th><th>Part number</th></tr></thead><tbody>
+{% for product in products %}<tr>
+<td><a href="/knowledge/{{ product.id }}">{{ product.name or product.model or product.id }}</a></td>
+<td>{{ product.brand or '—' }}</td><td>{{ product.model or '—' }}</td><td>{{ product.manufacturer_part_number or '—' }}</td>
+</tr>{% else %}<tr><td colspan="4">ไม่พบสินค้า</td></tr>{% endfor %}
+</tbody></table>
+{% if has_more %}<a href="?after_id={{ products[-1].id }}&amp;q={{ q|urlencode }}">หน้าถัดไป</a>{% endif %}
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="status-grid" aria-label="สรุปงาน">
+  <article class="card"><span class="label">ล้มเหลว — ต้องตรวจสอบ</span><strong><a href="/jobs?state=FAILED">{{ counts.FAILED }}</a></strong></article>
+  <article class="card"><span class="label">รอลองใหม่อัตโนมัติ</span><strong><a href="/jobs?state=retrying">{{ counts.RETRYING }}</a></strong></article>
+  <article class="card"><span class="label">กำลังทำงาน</span><strong>{{ counts.RUNNING }}</strong></article>
+</section>
+<form method="get" action="/jobs">
+  <label>แสดงงาน <select name="state">
+  {% for value, label in [('problems', 'งานที่มีปัญหา'), ('FAILED', 'ล้มเหลว'), ('retrying', 'รอลองใหม่อัตโนมัติ'), ('PENDING', 'งานในคิวทั้งหมด'), ('RUNNING', 'กำลังทำงาน'), ('SUCCEEDED', 'สำเร็จ'), ('CANCELLED', 'ยกเลิก'), ('all', 'ทั้งหมด')] %}
+    <option value="{{ value }}" {% if state == value %}selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+  </select></label><button type="submit">แสดง</button>
+</form>
+<p>งานล้มเหลวจะไม่ลองใหม่เอง ให้ตรวจสาเหตุก่อนดำเนินการต่อ โดยเฉพาะงานส่ง PEAK ที่ยังไม่ทราบผล ต้องตรวจเอกสารปลายทางก่อนส่งซ้ำ</p>
+<div class="table-wrap"><table>
+<thead><tr><th>ID / ประเภท</th><th>รายการที่เกี่ยวข้อง</th><th>สถานะ</th><th>ครั้งที่พยายาม</th><th>ข้อผิดพลาดล่าสุด</th><th>การทำงานต่อ</th></tr></thead>
+<tbody>{% for row in rows %}
+<tr id="job-{{ row.id }}">
+  <td>#{{ row.id }}<br>{{ row.job_type }}</td>
+  <td>{{ row.entity_type or '—' }} {{ row.entity_id if row.entity_id is not none else '' }}</td>
+  <td><span class="badge {{ 'danger' if row.status == 'FAILED' else 'success' if row.status == 'SUCCEEDED' else '' }}">{{ row.status }}</span></td>
+  <td>{{ row.attempt_count }} / {{ row.max_attempts }}</td>
+  <td>{{ (row.last_error or '—')[:2000] }}</td>
+  <td>{% if row.status == 'FAILED' %}<strong>หยุดแล้ว — ต้องตรวจสอบ</strong><br>{{ row.finished_at|bangkok_datetime }}
+      {% elif row.status == 'PENDING' and row.attempt_count > 0 %}<strong>รอลองใหม่อัตโนมัติ</strong><br>{% if row.available_at <= now %}ถึงเวลาลองใหม่แล้ว รอ worker{% else %}รอบถัดไป {{ row.available_at|bangkok_datetime }}{% endif %}
+      {% elif row.status == 'PENDING' %}รอเริ่มงาน {{ row.available_at|bangkok_datetime }}
+      {% elif row.status == 'RUNNING' %}กำลังทำงาน เริ่ม {{ row.started_at|bangkok_datetime }}
+      {% else %}จบแล้ว {{ row.finished_at|bangkok_datetime }}{% endif %}</td>
+</tr>
+{% else %}<tr><td colspan="6" class="empty">ไม่มีงานในสถานะที่เลือก</td></tr>{% endfor %}</tbody>
+</table></div>
+<nav aria-label="หน้ารายการงาน">
+{% if page_no > 1 %}<a href="/jobs?state={{ state }}&amp;page_no={{ page_no - 1 }}">หน้าก่อน</a>{% endif %}
+<span>หน้า {{ page_no }}</span>
+{% if has_next %}<a href="/jobs?state={{ state }}&amp;page_no={{ page_no + 1 }}">หน้าถัดไป</a>{% endif %}
+</nav>
+{% endblock %}

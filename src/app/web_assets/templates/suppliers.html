@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block content %}<div class="card-grid">
+{% for supplier in suppliers %}<article class="card"><p class="eyebrow">{{ supplier.code }}</p><h2><a href="/suppliers/{{ supplier.id }}">{{ supplier.name }}</a></h2><p>Importer: {{ supplier.importer_key }}</p>
+<form action="/suppliers/{{ supplier.id }}/imports/preview" method="post" enctype="multipart/form-data"><label for="file-{{ supplier.id }}">Supplier workbook (.xlsx)</label><input id="file-{{ supplier.id }}" name="file" type="file" accept=".xlsx" required><button type="submit">Preview import</button></form></article>{% endfor %}
+</div>{% endblock %}

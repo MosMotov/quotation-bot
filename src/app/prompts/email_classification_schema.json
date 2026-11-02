@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": {
+      "type": "string",
+      "enum": ["ENQUIRY", "NOT_ENQUIRY", "UNCERTAIN"]
+    },
+    "reason": {"type": "string", "minLength": 1, "maxLength": 500}
+  },
+  "required": ["verdict", "reason"],
+  "additionalProperties": false
+}

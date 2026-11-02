@@ -1,0 +1,66 @@
+<h2>ผลการค้น supplier ณ เวลาประเมิน</h2>
+{% if response_timing %}
+<details><summary>เวลาส่งผลคำขอ</summary>
+<p>เริ่มนับเมื่อระบบรับคำขอ {{ response_timing.channel }} จน Telegram ยืนยันการส่ง ไม่ใช่เวลาที่ผู้รับเปิดอ่าน</p>
+<p>ผลค้นหาข้อความแรก: {{ response_timing.first_result_ms if response_timing.first_result_ms is not none else 'ยังไม่มีข้อมูล' }} ms<br>
+ส่งผลและปุ่มครบชุดแรก: {{ response_timing.first_batch_ms if response_timing.first_batch_ms is not none else 'ยังไม่มีข้อมูล' }} ms</p>
+<p>การส่งครบชุดอาจยังมีสินค้ารอตรวจหลักฐาน จึงไม่หมายถึงค้น datasheet ครบทุกสินค้า</p>
+<p>งาน research ที่ผูกกับคำขอนี้: {{ response_timing.research.status }} · ค้าง {{ response_timing.research.pending_jobs }} · ล้มเหลว {{ response_timing.research.failed_jobs }} · ขาดข้อมูล {{ response_timing.research.missing_jobs }}<br>
+เวลาจนงานที่ผูกไว้สิ้นสุด: {{ response_timing.research.settled_ms if response_timing.research.settled_ms is not none else 'ยังไม่มีข้อมูล' }} ms</p>
+<p>สิ้นสุดงานหมายถึงไม่มีงานที่ผูกไว้กำลังทำ ไม่รับรองว่าได้หลักฐานครบหรือผ่านการตรวจทุกสินค้า งานที่ใช้ร่วมกันและจบก่อนรับคำขอมีเวลารอ 0 ms</p>
+</details>
+{% endif %}
+<details><summary>การใช้โมเดลอ่านคำขอ</summary>
+{% if parser_usage %}
+<table><thead><tr><th>ขั้นตอน / โมเดล</th><th>เวลา (ms)</th><th>Input</th><th>Cached input</th><th>Output</th><th>ผลการเรียก</th></tr></thead><tbody>
+{% for call in parser_usage %}<tr><td>{{ call.operation }} / {{ call.model }}</td><td>{{ call.duration_ms }}</td>
+{% for key in ['input_tokens', 'cached_input_tokens', 'output_tokens'] %}<td>{{ call.tokens[key] if call.tokens[key] is not none else 'ไม่มีข้อมูล' }}</td>{% endfor %}
+<td>{{ call.process_outcome }}</td></tr>{% endfor %}</tbody></table>
+<p>รวมความพยายามอ่านคำขอนี้ที่บันทึกได้ก่อนสร้าง enquiry และใช้ร่วมกันทุกสินค้าในคำขอ การเรียกสำเร็จไม่ได้หมายความว่าตีความผ่าน ค่าใช้จ่ายเงินจริงยังไม่มีข้อมูล Cached input รวมอยู่ใน Input แล้ว เวลาเฉพาะการเรียกโมเดล ไม่ใช่เวลารอผลทั้งหมด</p>
+{% else %}<p>ยังไม่มีบันทึกการใช้โมเดลอ่านคำขอนี้ ไม่ได้หมายความว่าไม่มีการใช้งาน</p>{% endif %}
+</details>
+{% if search_metrics %}
+<table><thead><tr><th>ตัวชี้วัด</th><th>จำนวน</th></tr></thead><tbody>
+{% for key, label in [('catalogue_products', 'สินค้าใน catalogue ที่นำมาพิจารณา'), ('supplier_candidates', 'ข้อเสนอ supplier ที่ประเมิน'), ('supplier_count', 'supplier ที่พบ'), ('eligible_candidates', 'ข้อเสนอที่ผ่าน'), ('evidence_gap_candidates', 'ข้อเสนอที่รอหลักฐานและยังไม่พบสเปกที่ขัดเงื่อนไข'), ('unmapped_candidates', 'ข้อเสนอที่ยังไม่จับคู่รุ่น'), ('identity_review_candidates', 'ข้อเสนอที่ต้องตรวจรุ่น'), ('untracked_evidence_gap_candidates', 'ข้อเสนอที่ขาดหลักฐานแต่ยังไม่มีงานค้นหรืองานตรวจรุ่น')] %}
+<tr><td>{{ label }}</td><td>{{ search_metrics[key] }}</td></tr>{% endfor %}
+</tbody></table>
+<p>เวลาประเมิน supplier: {{ search_metrics.evaluation_ms }} ms · งานค้นสเปกที่เชื่อมโยง: {{ search_metrics.research_job_ids|length }}</p>
+<p>จำนวนข้อเสนอนับแยกตาม supplier จึงอาจเป็นสินค้ารุ่นเดียวกัน กลุ่มที่รอหลักฐานและตรวจรุ่นอาจซ้อนกัน ตัวเลขนี้ไม่ใช่คะแนนความครบถ้วนของผลค้นหา เวลาไม่รวมการตีความคำขอและการค้นเอกสารภายหลัง</p>
+{% else %}<p>การประเมินเดิมยังไม่มีข้อมูลวัดผลการค้นหา</p>{% endif %}
+<h2>หลักฐานสเปก ณ เวลาประเมิน</h2>
+{% if research_usage %}
+<details><summary>การค้นเอกสารและใช้โมเดลของงานค้นสเปกที่เชื่อมกับรอบนี้</summary>
+<p>รอบงานค้นสเปก {{ research_usage.linked_runs }} รอบ · การเรียกที่มีบันทึก {{ research_usage.observed_calls }} ครั้ง{% if research_usage.missing_jobs %} · ไม่พบข้อมูลงาน {{ research_usage.missing_jobs }} งาน{% endif %}</p>
+{% if research_usage.discovery %}
+<table><thead><tr><th>บริการค้นเอกสาร</th><th>ครั้งที่เรียกค้น</th><th>ไม่สำเร็จ</th><th>เวลารวม (ms)</th></tr></thead><tbody>
+{% for row in research_usage.discovery %}<tr><td>{{ row.provider }}</td><td>{{ row.attempts }}</td><td>{{ row.failed_attempts }}</td><td>{{ row.duration_ms|round(3) }}</td></tr>{% endfor %}
+</tbody></table>
+<p>จำนวนครั้งรวมกรณีขัดข้องก่อนส่งคำขอ ไม่ใช่จำนวนเครดิตที่เรียกเก็บ ค่าใช้จ่ายจริงยังไม่มีข้อมูล</p>
+{% else %}<p>ยังไม่มีบันทึกการค้นลิงก์เอกสาร ไม่ได้หมายความว่าไม่มีการใช้งาน</p>{% endif %}
+{% if research_usage.groups %}
+<table><thead><tr><th>โมเดล / ขั้นตอน</th><th>ครั้ง</th><th>เรียกไม่สำเร็จ</th><th>เวลารวม (ms)</th><th>Input</th><th>Cached input</th><th>Output</th></tr></thead><tbody>
+{% for row in research_usage.groups %}<tr><td>{{ row.model }} / {{ {'DatasheetAnalysis': 'อ่านสเปก', 'FactVerdicts': 'ตรวจยืนยัน'}.get(row.operation, row.operation) }}</td>
+<td>{{ row.calls }}</td><td>{{ row.unsuccessful_calls }}</td><td>{{ row.duration_ms|round(3) }}</td>
+{% for key in ['input_tokens', 'cached_input_tokens', 'output_tokens'] %}<td>{{ row.tokens[key].known_total }}{% if row.tokens[key].missing_calls %} (ขาดข้อมูล {{ row.tokens[key].missing_calls }} ครั้ง){% endif %}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table>{% else %}<p>ยังไม่มีบันทึกการเรียกโมเดล ไม่ได้หมายความว่าไม่มีการใช้งาน</p>{% endif %}
+<p>งานเหล่านี้อาจใช้ร่วมกับคำขออื่น ตัวเลขเป็นยอดที่บันทึกได้ของงานร่วมทั้งหมด ไม่ใช่ต้นทุนเฉพาะคำขอนี้ และอาจเพิ่มเมื่อทำงานต่อ Cached input รวมอยู่ใน Input แล้ว ค่าใช้จ่ายเงินจริงยังไม่มีข้อมูล เวลาไม่ใช่ระยะเวลารอทั้งหมดของลูกค้า</p>
+</details>{% endif %}
+{% set labels = {'pass': 'ผ่าน', 'fail': 'ไม่ผ่าน', 'unknown': 'ยังไม่มีข้อมูล', 'conflict': 'ข้อมูลขัดแย้ง'} %}
+{% for row in candidates %}
+<details><summary>{{ row.sku_normalized }} · Supplier #{{ row.supplier_id }}</summary>
+{% set research = row.validation_details_json.get('knowledge_research', {}) %}
+{% if row.validation_details_json.get('identity_status') == 'unmapped' %}<p>ยังยืนยันรุ่นไม่ได้ · {{ row.validation_details_json.get('source_description') or 'ไม่มีรายละเอียดสินค้า' }}</p>
+{% if row.validation_details_json.get('supplier_product_id') %}<p><a href="/supplier-mappings/{{ row.validation_details_json.supplier_product_id }}">ตรวจและจับคู่รุ่นสินค้า</a></p>{% endif %}{% endif %}
+{% if research.product_id %}<p><a href="/knowledge/{{ research.product_id }}">ตรวจสเปกและสถานะค้นเอกสารล่าสุด</a></p>
+<p>ข้อมูลที่ขาดตอนประเมิน: {{ research.missing|join(', ') }}</p>
+{% elif research.status == 'IDENTITY_REVIEW_REQUIRED' %}<p>ต้องตรวจรุ่นสินค้าก่อนค้นสเปก</p>{% endif %}
+{% for check in row.validation_details_json.get('requirement_checks', []) %}
+<p>{{ check.requirement }}: {{ labels.get(check.status, check.status) }}<br>
+ต้องการ: {{ check.requested }} · พบ: {{ check.actual if check.actual is not none else '—' }}</p>
+{% if check.explanation %}<p>{{ check.explanation }}</p>{% endif %}
+{% if check.alternatives %}<details><summary>ตรวจเงื่อนไขแยกตามชุดที่ยอมรับ</summary>
+{% for branch in check.alternatives %}<p>ชุดที่ {{ loop.index }}:</p><ul>
+{% for condition in branch %}<li>{{ condition.requirement }}: {{ labels.get(condition.status, condition.status) }} · ต้องการ {{ condition.requested }} · พบ {{ condition.actual if condition.actual is not none else '—' }}</li>{% endfor %}
+</ul>{% endfor %}</details>{% endif %}
+{% endfor %}</details>
+{% endfor %}

@@ -1,0 +1,1 @@
+"""MOS quotation automation application."""

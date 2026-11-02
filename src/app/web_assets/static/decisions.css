@@ -1,0 +1,13 @@
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.decision-actions form { min-width: 220px; }
+.decision-actions input:not([type="hidden"]) { min-height: 42px; }
+.danger-button { color: #fff; border-color: var(--danger); background: var(--danger); }
+.danger-button:hover { color: #fff; border-color: #922d3a; background: #922d3a; }

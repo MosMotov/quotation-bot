@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/knowledge/search">ค้นข้อความใน datasheet</a></p>
+{% if not version.is_current %}<p><strong>เอกสารนี้ถูกแทนที่แล้ว อย่าใช้เป็นสเปกปัจจุบัน</strong></p>{% endif %}
+<p>ข้อความต้นฉบับยังไม่ใช่การยืนยันว่าสินค้าผ่านสเปก ต้องตรวจรุ่นและบริบทก่อนนำไปใช้</p>
+<p>{{ section.heading or '' }}{% if section.page_number %} · หน้า {{ section.page_number }}{% endif %}</p>
+<p><a href="{{ document.source_url }}" rel="noopener noreferrer" target="_blank">ต้นทาง</a> · เก็บเมื่อ {{ version.fetched_at }} ·
+<a href="/knowledge/documents/{{ version.id }}/download">ดาวน์โหลดต้นฉบับ</a></p>
+<pre style="white-space: pre-wrap; overflow-wrap: anywhere">{{ section.content }}</pre>
+{% endblock %}

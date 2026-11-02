@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card upload">
+  <h2>Import catalogue</h2>
+  <p>Records are read from <code>Products</code>, starting at worksheet row 7.</p>
+  <form action="/catalogue/import" method="post" enctype="multipart/form-data">
+    <label for="catalogue-file">Catalogue workbook (.xlsx)</label>
+    <input id="catalogue-file" name="file" type="file" accept=".xlsx" required>
+    <button type="submit">Import catalogue</button>
+  </form>
+</section>
+<p>
+  {% if version %}
+    Version #{{ version.id }} · {{ products|length }} products
+  {% else %}
+    No catalogue imported
+  {% endif %}
+</p>
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>SKU</th>
+        <th>Product</th>
+        <th>Category</th>
+        <th>Included configuration</th>
+        <th>Attributes</th>
+        <th>Purchase price</th><th>Selling price</th><th>Profit amount</th><th>Profit percent</th><th>Price source</th>
+        <th>Lifecycle</th>
+        <th>Source</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in products %}
+      <tr>
+        <td>{{ row.sku_normalized }}</td>
+        <td>
+          {{ row.product_name or ((row.brand or '') ~ ' ' ~ (row.model or '')) }}
+          {% if row.extraction_status == 'NEEDS_REVIEW' %}<br><strong>Needs supplier verification</strong><br><small>{{ row.notes }}</small>{% endif %}
+          {% if row.manufacturer_part_number %}<br><small>MPN {{ row.manufacturer_part_number }}</small>{% endif %}
+        </td>
+        <td>{{ row.category }}</td>
+        <td>
+          {% if row.cpu_family %}{{ row.cpu_family }}<br>{% endif %}
+          {% if row.installed_ram_gb is not none %}{{ '{:f}'.format(row.installed_ram_gb.normalize()) }}GB RAM<br>{% endif %}
+          {% if row.ssd_gb is not none %}{{ '{:f}'.format(row.ssd_gb.normalize()) }}GB SSD<br>{% endif %}
+          {% if row.os_edition %}{{ row.os_edition }}<br>{% endif %}
+          {% if row.included_warranty_years is not none %}{{ row.included_warranty_years }}-year warranty{% endif %}
+          {% if row.screen_size_inches %}, {{ row.screen_size_inches }} in{% endif %}
+          · {{ row.unit_of_measure }}
+        </td>
+        <td>
+          {% for key, value in row.attributes_json.items() %}
+            {{ key }}: {{ value }}{% if not loop.last %}<br>{% endif %}
+          {% else %}
+            —
+          {% endfor %}
+        </td>
+        <td>{{ '{:,.2f}'.format(row.purchase_price) if row.purchase_price is not none else 'Unknown' }}</td>
+        <td>{{ '{:,.2f}'.format(row.selling_price) if row.selling_price is not none else 'Unknown' }}</td>
+        <td>{{ '{:,.2f}'.format(row.profit_amount) if row.profit_amount is not none else 'Unknown' }}</td>
+        <td>{{ '{:f}'.format(row.profit_percent.normalize()) ~ '%' if row.profit_percent is not none else 'Unknown' }}</td>
+        <td>{{ row.pricing_source }}</td>
+        <td><span class="badge">{{ row.lifecycle }}</span></td>
+        <td>{{ row.source_sheet }} · row {{ row.source_row }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="12" class="empty">No products</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

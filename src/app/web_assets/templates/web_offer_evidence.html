@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/enquiries/{{ item.enquiry_id }}">กลับไป enquiry</a></p>
+<article class="card">
+  <h2>{{ offer.product }}</h2>
+  <p>รายการ {{ item.line_no }} · {{ offer.supplier }} · ต้นทุน {{ offer.unit_cost_thb }} THB/หน่วย</p>
+  <p>ตรวจเมื่อ {{ offer.checked_at }} · จำนวนที่ผู้ตรวจยืนยัน {{ offer.confirmed_quantity or 'ยังไม่ยืนยัน' }}</p>
+  <p><a href="{{ offer.url }}" target="_blank" rel="noopener noreferrer">หน้าสินค้าของผู้ขาย</a></p>
+  <p>{{ offer.evidence_json.get('stock_text', '') }}</p>
+  {% if offer.evidence_json.get('summary') %}<p>{{ offer.evidence_json['summary'] }}</p>{% endif %}
+  {% if offer.confirmed_at %}<p>ยืนยันโดย {{ offer.confirmed_by }} เมื่อ {{ offer.confirmed_at }} · {{ offer.confirmation_note }}</p>{% endif %}
+  {% for check in offer.evidence_json.get('checks', []) %}<p>{{ check.requirement }}: {{ check.status }} — {{ check.evidence }}</p>{% endfor %}
+  <pre style="white-space:pre-wrap">{{ offer.evidence_json.get('source_excerpt', '') }}</pre>
+  {% if offer.evidence_json.get('evidence_image') %}<img src="{{ offer.evidence_json['evidence_image'] }}" alt="ภาพหน้าสินค้า ณ เวลาที่ตรวจ" style="max-width:100%">{% endif %}
+  <p>หลักฐานนี้แสดงข้อมูล ณ เวลาที่ตรวจ ไม่ใช่ราคาหรือสต็อกปัจจุบัน</p>
+  <p>Evidence hash: <code>{{ offer.evidence_hash }}</code></p>
+</article>
+{% endblock %}

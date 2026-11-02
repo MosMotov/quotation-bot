@@ -1,0 +1,1 @@
+"""Standalone mock quotation service."""

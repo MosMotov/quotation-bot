@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<p><a href="/knowledge">ความรู้สินค้า</a></p>
+<form method="get"><label for="status">สถานะจับคู่</label><select name="status" id="status">
+{% for value, label in [('PENDING','ยังไม่จับคู่'),('CONFLICT','ข้อมูลขัดแย้ง'),('MATCHED','จับคู่แล้ว'),('ALL','ทั้งหมด')] %}<option value="{{ value }}" {{ 'selected' if status == value else '' }}>{{ label }}</option>{% endfor %}
+</select><button>แสดง</button></form>
+<div class="table-wrap"><table><thead><tr><th>Supplier</th><th>SKU ของ supplier</th><th>รายละเอียดต้นฉบับ</th><th>สถานะ</th></tr></thead><tbody>
+{% for row in rows %}<tr><td>#{{ row.supplier_id }}</td><td><a href="/supplier-mappings/{{ row.id }}">{{ row.sku_normalized }}</a></td><td>{{ row.description or '—' }}</td><td>{{ row.mapping_status }}</td></tr>
+{% else %}<tr><td colspan="4">ไม่มีรายการในสถานะนี้</td></tr>{% endfor %}</tbody></table></div>
+{% if has_more %}<a href="?after_id={{ rows[-1].id }}&amp;status={{ status }}">หน้าถัดไป</a>{% endif %}
+{% endblock %}

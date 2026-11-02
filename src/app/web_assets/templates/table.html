@@ -1,0 +1,4 @@
+{% extends "base.html" %}{% block content %}
+<div class="table-wrap"><table><thead><tr>{% for key, label in columns %}<th>{{ label }}</th>{% endfor %}</tr></thead><tbody>
+{% for row in rows %}<tr>{% for key, label in columns %}<td>{% if loop.first and detail_prefix %}<a href="{{ detail_prefix }}{{ row.id }}">{{ row|attr(key) }}</a>{% else %}{{ row|attr(key) if row|attr(key) is not none else '—' }}{% endif %}</td>{% endfor %}</tr>{% else %}<tr><td colspan="{{ columns|length }}" class="empty">No records yet</td></tr>{% endfor %}
+</tbody></table></div>{% endblock %}

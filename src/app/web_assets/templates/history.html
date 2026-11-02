@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<p class="history-intro">เก็บ enquiry แต่ละรายการ พร้อมใบเสนอราคาและผลส่ง PEAK ที่เกี่ยวข้อง เปิดรหัสเพื่อดูประวัติทั้งหมด</p>
+<form class="history-filters card" action="/history" method="get" role="search">
+  <label for="history-query">Search history
+    <input id="history-query" type="search" name="q" value="{{ q }}" maxlength="200" placeholder="Enquiry ID, customer, email, quotation or PEAK number">
+  </label>
+  <label for="history-status">Enquiry status
+    <select id="history-status" name="status"><option value="">All statuses</option>{% for status in statuses %}<option value="{{ status }}" {% if status == selected_status %}selected{% endif %}>{{ status }}</option>{% endfor %}</select>
+  </label>
+  <button type="submit">Search</button><a href="/history">Clear filters</a>
+</form>
+<div class="section-heading"><h2>{{ total }} enquiries</h2><span>Page {{ page }} / {{ pages }}</span></div>
+<div class="table-wrap history-table"><table>
+  <thead><tr><th scope="col">Enquiry / Created</th><th scope="col">Customer / Request</th><th scope="col">Status</th><th scope="col">Quotations</th></tr></thead>
+  <tbody>{% for row in records %}{% set enquiry = row.enquiry %}
+    <tr>
+      <td><a class="history-id" href="/history/{{ enquiry.history_id }}">{{ enquiry.history_id }}</a><small>{{ enquiry.created_at|bangkok_datetime }}</small></td>
+      <td><strong>{{ enquiry.customer_name or enquiry.customer_email or 'Customer not recorded' }}</strong><small>{{ enquiry.customer_email or '—' }}</small><p>{{ enquiry.subject or 'No subject' }}</p><small>Request: {{ enquiry.request_id }}</small></td>
+      <td><span class="badge {{ 'success' if enquiry.status == 'APPROVED' else '' }}">{{ enquiry.status }}</span></td>
+      <td>{% if row.quote_count %}<a href="/history/{{ enquiry.history_id }}#quotations">{{ row.quote_count }} quotation{{ 's' if row.quote_count != 1 else '' }}</a>{% else %}<span class="history-muted">No quotations yet</span>{% endif %}</td>
+    </tr>
+  {% else %}<tr><td colspan="4" class="empty">No enquiries found. ลองเปลี่ยนคำค้นหาหรือตัวกรอง</td></tr>{% endfor %}</tbody>
+</table></div>
+<nav class="history-pagination" aria-label="History pages">
+  {% if page > 1 %}<a class="button secondary" rel="prev" href="{{ request.url.include_query_params(page=page-1) }}">Previous</a>{% endif %}
+  <span>Page {{ page }} / {{ pages }}</span>
+  {% if page < pages %}<a class="button secondary" rel="next" href="{{ request.url.include_query_params(page=page+1) }}">Next</a>{% endif %}
+</nav>
+{% endblock %}

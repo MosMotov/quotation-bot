@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block content %}<article class="card"><dl>{% for column in record.__table__.columns %}<dt>{{ column.name }}</dt><dd>{{ record|attr(column.name) if record|attr(column.name) is not none else '—' }}</dd>{% endfor %}</dl></article>{% endblock %}

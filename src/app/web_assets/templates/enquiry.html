@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/history/{{ record.history_id }}">History · {{ record.history_id }}</a></p>
+<article class="card">
+  <p><span class="badge">{{ record.status }}</span></p>
+  <h2>{{ record.subject }}</h2><p>{{ record.original_text }}</p>
+  <dl><dt>Customer</dt><dd>{{ record.customer_name }}</dd><dt>Email</dt><dd>{{ record.customer_email }}</dd><dt>Parser</dt><dd>{{ record.parser_type }} {{ record.parser_version }}</dd></dl>
+</article>
+<h2>Items</h2>
+<div class="table-wrap"><table><thead><tr><th>Line</th><th>Type</th><th>Quantity</th><th>Exact SKU</th><th>Status</th><th>Web search</th></tr></thead><tbody>
+{% for row in items %}<tr><td>{{ row.line_no }}</td><td>{{ row.request_type }}</td><td>{{ row.quantity or '—' }}</td><td>{{ row.exact_sku or '—' }}</td><td>{{ row.status }}</td><td>
+<form action="/enquiry-items/{{ row.id }}/refresh-web" method="post"><button type="submit">ค้นเว็บและตรวจหลักฐานใหม่</button></form>
+</td></tr>{% endfor %}</tbody></table></div>
+
+<h2 id="web-offers">ข้อเสนอจากเว็บและหลักฐาน</h2>
+{% for search in web_searches %}
+<article class="card">
+  <h3>ผลค้นหา Google · รายการ {{ (items|selectattr('id', 'equalto', search.item_id)|first).line_no }}</h3>
+  <p>{{ search.get('query', '') }} · {{ search.status }} · {{ search.get('searched_at', '') }}</p>
+  {% if search.get('error') %}<p>{{ search.error }}</p>{% endif %}
+  {% for warning in search.get('warnings', []) %}<p>{{ warning }}</p>{% endfor %}
+</article>
+{% endfor %}
+<p>ตรวจราคา สเปก และจำนวนก่อนเลือก ราคาเว็บเป็นต้นทุนต่อหน่วย ระบบคำนวณราคาขายตามกฎเดิม หลักฐานใช้ได้ 30 นาที</p>
+{% for offer in offers %}
+{% set item = items|selectattr('id', 'equalto', offer.enquiry_item_id)|first %}
+<article class="card" id="web-offer-{{ offer.id }}">
+  <h3>รายการ {{ item.line_no }} · {{ offer.product }}</h3>
+  <p>{{ offer.supplier }} · ต้นทุน {{ offer.unit_cost_thb if offer.unit_cost_thb is not none else 'ยังยืนยันไม่ได้' }} THB/หน่วย · จำนวนที่ต้องการ {{ item.quantity }}</p>
+  <p><a href="{{ offer.url }}" target="_blank" rel="noopener noreferrer">เปิดหน้าสินค้าของผู้ขาย</a></p>
+    {% if offer.evidence_json.get('summary') %}<p>{{ offer.evidence_json['summary'] }}</p>{% endif %}
+    {% if offer.evidence_json.get('discovery_source') == 'google' %}<p>พบจาก Google · หน้าสินค้า: {{ offer.evidence_json.get('capture_status') }} · วิเคราะห์: {{ offer.evidence_json.get('analysis_status') }}</p>{% endif %}
+  <p>ตรวจเมื่อ: {{ offer.checked_at or 'ไม่ระบุ' }}<br>สต็อก: {{ offer.evidence_json.get('stock_text', 'ไม่ระบุ') }}</p>
+  {% if offer.evidence_json.get('unverified') %}<p>ยังยืนยันจากเว็บไม่ได้: {{ offer.evidence_json['unverified']|join(', ') }}</p>{% endif %}
+  {% if offer.evidence_json.get('mismatched') %}<p>ไม่ผ่านเงื่อนไข: {{ offer.evidence_json['mismatched']|join(', ') }}</p>{% endif %}
+  {% for check in offer.evidence_json.get('checks', []) %}<p>{{ check.requirement }}: {{ check.status }} — {{ check.evidence }}</p>{% endfor %}
+  {% if offer.evidence_json.get('source_excerpt') %}<details><summary>ข้อความจากหน้าสินค้า</summary><pre style="white-space:pre-wrap">{{ offer.evidence_json['source_excerpt'] }}</pre></details>{% endif %}
+  {% if offer.evidence_json.get('evidence_image') %}<details><summary>ภาพหลักฐาน</summary><img src="{{ offer.evidence_json['evidence_image'] }}" alt="ภาพหน้าสินค้าที่ตรวจพบ" style="max-width:100%"></details>{% endif %}
+  {% if offer.id in offer_errors %}<p>{{ offer_errors[offer.id] }}</p>
+  {% elif offer.confirmed_at %}<p><strong>ยืนยันแล้ว</strong> โดย {{ offer.confirmed_by }} · {{ offer.confirmation_note }} · {{ offer.confirmed_at }}</p>
+  {% else %}
+  <form action="/web-offers/{{ offer.id }}/confirm" method="post">
+    <input type="hidden" name="evidence_hash" value="{{ offer.evidence_hash }}">
+    <label>จำนวนที่ยืนยัน <input type="number" name="quantity" min="1" value="{{ item.quantity }}" required></label>
+    <label>ผู้ยืนยัน <input name="actor" value="local-user" required></label>
+    <label>รายละเอียดการยืนยันจำนวน/สเปกที่เว็บยังยืนยันไม่ได้ <textarea name="note" {% if offer.evidence_json.get('unverified') or offer.evidence_json.get('stock_count') is none %}required{% endif %}></textarea></label>
+    <label><input type="checkbox" name="acknowledged" value="true" required> ยืนยันต้นทุน จำนวน และเงื่อนไขที่ยังไม่มีหลักฐานครบตามรายการข้างบน</label>
+    <button type="submit">ยืนยันและเลือกรายการจากเว็บ</button>
+  </form>
+  {% endif %}
+</article>
+{% else %}<p>ยังไม่มีข้อเสนอจากเว็บ กดค้นเว็บในรายการที่ต้องการ</p>{% endfor %}
+
+<h2 id="combined-quote">สร้างใบเสนอราคารวม</h2>
+<p>เลือกหนึ่งข้อเสนอต่อรายการ รายการที่ไม่เลือกจะไม่รวมในใบเสนอราคา</p>
+<form action="/enquiries/{{ record.id }}/quotation" method="post" class="card">
+  {% for comparison in comparisons %}
+  {% set item = items|selectattr('id', 'equalto', comparison.enquiry_item_id)|first %}
+  <p><label><input type="checkbox" name="comparison_ids" value="{{ comparison.id }}" {% if comparison.id in selected_ids %}checked{% endif %}> รายการ {{ item.line_no }} · DB · จำนวน {{ item.quantity }} · <a href="/comparisons/{{ comparison.id }}">ตรวจข้อเสนอ</a></label></p>
+  {% endfor %}
+  {% for offer in offers if offer.confirmed_at and offer.id not in offer_errors %}
+  {% set item = items|selectattr('id', 'equalto', offer.enquiry_item_id)|first %}
+  <p><label><input type="checkbox" name="web_offer_ids" value="{{ offer.id }}" {% if offer.is_selected %}checked{% endif %}> รายการ {{ item.line_no }} · เว็บ · {{ offer.product }} · จำนวน {{ item.quantity }} · ต้นทุน {{ offer.unit_cost_thb }} THB/หน่วย</label></p>
+  {% endfor %}
+  <button type="submit">สร้างใบเสนอราคารวมและตรวจฉบับร่าง</button>
+</form>
+{% endblock %}

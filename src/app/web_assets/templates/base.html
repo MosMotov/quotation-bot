@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f4f7">
+  <title>{{ title }} | Quotation Operations</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='/app.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/decisions.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/theme.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='/history.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="site-shell">
+  {% set current_path = request.url.path %}
+  <header class="topbar">
+    <a class="brand" href="/dashboard" aria-label="Quotation Operations dashboard">
+      <span class="brand-mark" aria-hidden="true">Q</span>
+      <span class="brand-copy"><strong>Quotation Ops</strong><small>Workflow workspace</small></span>
+    </a>
+    <nav aria-label="Primary navigation">
+      <a href="/dashboard" class="{{ 'active' if current_path.startswith('/dashboard') else '' }}" {% if current_path.startswith('/dashboard') %}aria-current="page"{% endif %}>Dashboard</a>
+      <a href="/suppliers" class="{{ 'active' if current_path.startswith('/suppliers') else '' }}" {% if current_path.startswith('/suppliers') %}aria-current="page"{% endif %}>Suppliers</a>
+      <a href="/imports" class="{{ 'active' if current_path.startswith('/imports') else '' }}" {% if current_path.startswith('/imports') %}aria-current="page"{% endif %}>Imports</a>
+      <a href="/catalogue" class="{{ 'active' if current_path.startswith('/catalogue') else '' }}" {% if current_path.startswith('/catalogue') %}aria-current="page"{% endif %}>Catalogue</a>
+      <a href="/knowledge" class="{{ 'active' if current_path.startswith('/knowledge') else '' }}" {% if current_path.startswith('/knowledge') %}aria-current="page"{% endif %}>Knowledge</a>
+      <a href="/enquiries" class="{{ 'active' if current_path.startswith('/enquiries') else '' }}" {% if current_path.startswith('/enquiries') %}aria-current="page"{% endif %}>Enquiries</a>
+      <a href="/history" class="{{ 'active' if current_path.startswith('/history') else '' }}" {% if current_path.startswith('/history') %}aria-current="page"{% endif %}>History</a>
+      <a href="/quotations" class="{{ 'active' if current_path.startswith('/quotations') or current_path.startswith('/quotation-versions') else '' }}" {% if current_path.startswith('/quotations') or current_path.startswith('/quotation-versions') %}aria-current="page"{% endif %}>Quotes</a>
+      <a href="/jobs" class="{{ 'active' if current_path.startswith('/jobs') else '' }}" {% if current_path.startswith('/jobs') %}aria-current="page"{% endif %}>Jobs</a>
+      <a href="/audit" class="{{ 'active' if current_path.startswith('/audit') else '' }}" {% if current_path.startswith('/audit') %}aria-current="page"{% endif %}>Audit</a>
+    </nav>
+    <div class="topbar-utility"><span class="utility-marker" aria-hidden="true"></span>Workspace</div>
+  </header>
+  <main id="main" class="container" tabindex="-1">
+    {% block page_heading %}
+    <header class="page-heading">
+      <p class="eyebrow">Quotation workspace</p>
+      <h1>{{ title }}</h1>
+    </header>
+    {% endblock %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer><span>Local pitch build</span><span class="footer-divider" aria-hidden="true">//</span><span>Customer sending disabled</span></footer>
+  </div>
+</body>
+</html>

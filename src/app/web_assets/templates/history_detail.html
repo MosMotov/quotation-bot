@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="history-actions"><a href="/history">← History</a><a href="/enquiries/{{ record.id }}">Open enquiry workspace</a>{% if email %}<a href="/emails/{{ email.id }}">Original email #{{ email.id }}</a>{% endif %}</div>
+<article class="card">
+  <div class="section-heading history-card-heading"><h2>{{ record.subject or 'No subject' }}</h2><span class="badge">{{ record.status }}</span></div>
+  <dl class="history-metadata">
+    <div><dt>Unique enquiry ID</dt><dd><code>{{ record.history_id }}</code></dd></div>
+    <div><dt>Customer</dt><dd>{{ record.customer_name or '—' }}</dd></div>
+    <div><dt>Email</dt><dd>{{ record.customer_email or '—' }}</dd></div>
+    <div><dt>Created · Bangkok</dt><dd>{{ record.created_at|bangkok_datetime }}</dd></div>
+    <div><dt>Original request ID</dt><dd>{{ record.request_id }}</dd></div>
+    <div><dt>Last updated · Bangkok</dt><dd>{{ record.updated_at|bangkok_datetime }}</dd></div>
+  </dl>
+  <details><summary>Original enquiry</summary><pre class="history-original">{{ record.original_text }}</pre></details>
+</article>
+<section id="quotations" aria-labelledby="history-quotes-heading">
+  <div class="section-heading"><h2 id="history-quotes-heading">Related quotations</h2><span>{{ quotes|length }} quotation{{ 's' if quotes|length != 1 else '' }} · all versions</span></div>
+  {% for quote in quotes %}
+  <article class="card history-quote">
+    <h3><a href="/quotations/{{ quote.id }}">{{ quote.quote_number }}</a></h3>
+    <div class="table-wrap"><table>
+      <thead><tr><th scope="col">Unique version reference</th><th scope="col">Status / Created</th><th scope="col">Total</th><th scope="col">Documents</th></tr></thead>
+      <tbody>{% for version in versions_by_quote[quote.id] %}
+      <tr id="version-{{ version.id }}">
+        <td><a href="/quotations/{{ quote.id }}">{{ quote.quote_number }}:V{{ version.version_no }}</a>{% if version.id == quote.current_version_id %}<small>Current version</small>{% else %}<small>Earlier version</small>{% endif %}</td>
+        <td><span class="badge {{ 'success' if version.status == 'APPROVED' else '' }}">{{ version.status }}</span><small>{{ version.created_at|bangkok_datetime }}</small></td>
+        <td>{{ '{:,.2f}'.format(version.grand_total if version.grand_total is not none else version.line_total) }} {{ version.currency }}</td>
+        <td><div class="history-document-links"><a href="/quotation-versions/{{ version.id }}/document/pdf">Draft PDF</a><a href="/quotation-versions/{{ version.id }}/document/xlsx">Excel</a></div>
+          {% for document in documents_by_version[version.id] %}
+          <div class="history-external"><strong>{{ document.external_code or document.external_id or 'Document pending' }}</strong><small>{{ document.provider }} · {{ document.external_status or 'Unknown' }}</small>
+            {% if document.provider == 'PEAK_MOCK' and mock_quotation_url and document.external_id %}<a href="{{ mock_quotation_url }}/v1/quotations/{{ document.external_id|urlencode }}/view" target="_blank" rel="noopener noreferrer">Open mock document</a>
+            {% elif document.document_link and document.document_link.startswith('https://') %}<a href="{{ document.document_link }}" target="_blank" rel="noopener noreferrer">Open PEAK document</a>{% endif %}
+          </div>{% else %}<small>No external document for this version</small>{% endfor %}
+        </td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+  </article>
+  {% else %}<div class="card empty">No quotations yet · enquiry นี้ยังไม่มีใบเสนอราคา</div>{% endfor %}
+</section>
+{% if approvals %}<section><h2 class="section-heading">Approval history</h2><ol class="timeline">{% for approval in approvals %}<li><strong>{{ approval.decision }}</strong> · Version ID {{ approval.quotation_version_id }}<br><small>{{ approval.actor_identifier or 'system' }} · {{ approval.created_at|bangkok_datetime }}</small>{% if approval.comment %}<p>{{ approval.comment }}</p>{% endif %}</li>{% endfor %}</ol></section>{% endif %}
+{% if attempts %}<section><h2 class="section-heading">PEAK delivery history</h2><ol class="timeline">{% for attempt in attempts %}<li><strong>{{ attempt.result }}</strong> · {{ attempt.action }} · Version ID {{ attempt.quotation_version_id }}<br><small>{{ attempt.provider }} · Attempt {{ attempt.attempt_no }} · {{ attempt.started_at|bangkok_datetime }}</small></li>{% endfor %}</ol></section>{% endif %}
+<section><h2 class="section-heading">Workflow history</h2><ol class="timeline">{% for event in events %}<li><strong>{{ event.event_type }}</strong><br><small>{{ event.actor_id or event.actor_type or 'system' }} · {{ event.created_at|bangkok_datetime }}</small></li>{% else %}<li>No workflow events recorded</li>{% endfor %}</ol></section>
+{% endblock %}

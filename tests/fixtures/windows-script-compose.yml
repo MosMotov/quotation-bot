@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]
+  app:
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]
+  mock-quotation:
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]
+  job-worker:
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]
+  telegram-worker:
+    profiles: ["telegram"]
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]
+  gmail-worker:
+    profiles: ["gmail"]
+    image: alpine:3.20
+    entrypoint: ["sh", "-c", "exit 0", "--"]

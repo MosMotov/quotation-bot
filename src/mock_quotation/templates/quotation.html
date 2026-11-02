@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ใบเสนอราคา {{ quote.code }}</title>
+<style>
+@font-face{font-family:Sarabun;src:url(data:font/ttf;base64,{{ fonts.Regular }}) format('truetype');font-weight:400}
+@font-face{font-family:Sarabun;src:url(data:font/ttf;base64,{{ fonts.Bold }}) format('truetype');font-weight:700}
+*{box-sizing:border-box}body{margin:0;background:#eef0f5;color:#17243b;font:14px/1.55 Sarabun,sans-serif}
+.toolbar{display:flex;align-items:center;justify-content:space-between;max-width:794px;margin:24px auto 16px;padding:0 12px;gap:20px}
+.toolbar span{font-size:12px;color:#626b7b}.toolbar a,.toolbar button{border:0;border-radius:6px;padding:9px 18px;font:inherit;text-decoration:none;background:#7160df;color:white;cursor:pointer}
+.paper{width:210mm;min-height:297mm;margin:0 auto 32px;padding:14mm;background:white;box-shadow:0 8px 32px #202b4614}
+.heading,.parties,.summary{display:grid;grid-template-columns:1.55fr 1fr;gap:24px}.heading{align-items:start;margin-bottom:22px}
+.brand{display:flex;gap:12px;align-items:center}.mark{width:56px;height:56px;border:2px solid #7160df;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:18px;color:#7160df;letter-spacing:-1px}
+.brand strong{font-size:20px}.muted{font-size:12px;color:#667084}.title{text-align:right}.title h1{font-size:36px;line-height:1.2;font-weight:400;color:#7968ef;margin:4px 0}.title p{margin:0;color:#7968ef;letter-spacing:2px;font-size:12px}
+.demo{display:inline-block;border:1px solid #b7abef;border-radius:4px;padding:2px 9px;color:#6656ba;font-size:11px}
+.party{padding-bottom:14px}.party+.party{border-top:1px solid #b7bdc7;padding-top:14px}.party h2{font-size:14px;margin:0 0 4px}.party p{margin:2px 0}.party .muted{overflow-wrap:anywhere}
+.meta{background:#eeebfc;border-radius:5px;padding:12px 14px;align-self:start}.meta dl{display:grid;grid-template-columns:100px 1fr;gap:3px 8px;margin:0}.meta dt{font-weight:700}.meta dd{margin:0;overflow-wrap:anywhere}.contact{margin-top:14px;padding:0 12px;font-size:13px}.contact strong{display:block;margin-bottom:4px}.contact p{margin:0}
+.items{min-height:62mm;margin-top:16px}table{border-collapse:collapse;width:100%;table-layout:fixed;font-size:13px}thead{display:table-header-group}th{background:#eeebfc;font-weight:700;text-align:right;padding:10px 7px}th:first-child{text-align:left;border-radius:4px 0 0 4px}th:last-child{border-radius:0 4px 4px 0}td{padding:12px 7px;vertical-align:top;text-align:right;border-bottom:1px solid #c1c5ce;overflow-wrap:anywhere}td:first-child{text-align:left}tr{break-inside:avoid}.description{white-space:pre-wrap}.item-code{font-size:11px;color:#667084}.number{white-space:nowrap}.tax-note{font-size:12px;color:#667084;margin-top:8px}
+.summary{border-top:1px solid #b7bdc7;padding-top:12px;break-inside:avoid}.breakdown{display:grid;grid-template-columns:1fr auto;gap:4px 14px;font-size:13px}.breakdown span:nth-child(even){text-align:right;white-space:nowrap}.grand{display:flex;justify-content:space-between;align-items:center;background:#eeebfc;border-radius:5px;padding:14px 12px;gap:8px}.grand strong{font-size:23px;white-space:nowrap}.grand small{font-size:12px;font-weight:400}.payable{display:flex;justify-content:space-between;padding:8px 12px;font-size:12px}
+.section{border-top:1px solid #b7bdc7;margin-top:16px;padding-top:10px;display:grid;grid-template-columns:92px 1fr;gap:12px;break-inside:avoid;font-size:13px}.section strong{font-size:13px}.section p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.signatures{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;border-top:1px solid #b7bdc7;margin-top:22px;padding-top:12px;text-align:center;break-inside:avoid;font-size:12px}.signature-space{height:50px;border-bottom:1px dashed #adb3bf;margin:0 6px 8px}.seal{height:50px;border:1px dashed #adb3bf;margin:0 8px 8px}.signatures p{margin:0}.footnote{margin-top:20px;color:#8a91a1;text-align:center;font-size:10px}
+@page{size:A4 portrait;margin:14mm 14mm 16mm}
+@media print{body{background:white}.toolbar{display:none}.paper{width:auto;min-height:0;margin:0;padding:0;box-shadow:none}.footnote{margin-bottom:0}}
+@media screen and (max-width:820px){.paper{margin:0;width:100%;padding:24px}.toolbar{flex-wrap:wrap}.heading,.parties,.summary{gap:16px}.title h1{font-size:28px}.meta dl{grid-template-columns:85px 1fr}.grand strong{font-size:20px}}
+</style>
+</head>
+<body>
+<nav class="toolbar"><div><strong>ใบเสนอราคาตัวอย่าง</strong><br><span>เอกสารจำลองสำหรับทดสอบ · {{ quote.code }}</span></div><div><button onclick="window.print()">พิมพ์</button> <a href="document">ดาวน์โหลด PDF</a></div></nav>
+<main class="paper">
+<header class="heading"><div class="brand"><div class="mark">MOS</div><div><strong>MOS Quotation</strong><div class="muted">เอกสารธุรกิจ · บริษัทตัวอย่าง</div></div></div><div class="title"><span class="demo">เอกสารจำลอง / DEMO</span><h1>ใบเสนอราคา</h1><p>QUOTATION</p></div></header>
+<div class="parties"><div><section class="party"><h2>ผู้ขาย : MOS Quotation (บริษัทตัวอย่าง)</h2><p>ที่อยู่ : กรุงเทพมหานคร ประเทศไทย</p><p>เลขภาษี : -</p><p class="muted">สำนักงานใหญ่ · ข้อมูลผู้ขายสำหรับเดโม</p></section><section class="party"><h2>ลูกค้า : {{ quote.customer }}</h2><p>ที่อยู่ : -</p><p>เลขภาษี : -</p>{% if quote.contact_id %}<p class="muted">รหัสผู้ติดต่อ : {{ quote.contact_id }}</p>{% endif %}</section></div><div><section class="meta"><dl><dt>เลขที่เอกสาร :</dt><dd>{{ quote.code }}</dd><dt>วันที่ออก :</dt><dd>{{ quote.issuedDate|date_label }}</dd><dt>ใช้ได้ถึง :</dt><dd>{{ quote.dueDate|date_label }}</dd><dt>อ้างอิง :</dt><dd>{{ quote.reference }}</dd></dl></section><section class="contact"><strong>ติดต่องานที่ :</strong><p>ทีมขาย MOS Quotation</p><p class="muted">สถานะ : {{ 'อนุมัติแล้ว' if quote.status == 'Approve' else 'ฉบับร่าง' }} · สกุลเงิน : THB</p></section></div></div>
+<section class="items"><table><colgroup><col style="width:39%"><col style="width:10%"><col style="width:14%"><col style="width:9%"><col style="width:7%"><col style="width:21%"></colgroup><thead><tr><th>คำอธิบาย</th><th>จำนวน</th><th>ราคา/หน่วย</th><th>ส่วนลด</th><th>VAT</th><th>มูลค่าก่อนภาษี</th></tr></thead><tbody>{% for row in rows %}<tr><td><div class="description">{{ loop.index }}. {{ row.description }}</div>{% if row.code %}<div class="item-code">{{ row.code }}</div>{% endif %}</td><td class="number">{{ row.quantity|money }}</td><td class="number">{{ row.price|money }}</td><td>{{ row.discount }}</td><td>{{ row.vat_label }}</td><td class="number">{{ row.amount|money }}</td></tr>{% endfor %}</tbody></table><p class="tax-note">{{ quote.tax_label }}</p></section>
+<div style="break-inside:avoid"><section class="summary"><div class="breakdown"><span>รวมมูลค่ารายการ</span><span>{{ subtotal|money }} บาท</span>{% if quote.discount_amount %}<span>ส่วนลดรวม</span><span>{{ quote.discount_amount|money }} บาท</span>{% endif %}<span>มูลค่าก่อนภาษีมูลค่าเพิ่ม</span><span>{{ quote.preTaxAmount|money }} บาท</span><span>ภาษีมูลค่าเพิ่ม</span><span>{{ quote.vatAmount|money }} บาท</span></div><div><div class="grand"><span>จำนวนเงินทั้งสิ้น</span><strong>{{ quote.netAmount|money }} <small>บาท</small></strong></div><div class="payable"><span>จำนวนเงินที่ชำระ</span><span>{{ quote.netAmount|money }} บาท</span></div></div></section>
+<section class="section"><strong>การชำระเงิน</strong><p>ตามเงื่อนไขที่ตกลงกับผู้ขาย</p></section>
+<section class="section"><strong>หมายเหตุ</strong><p>{{ quote.remark or '-' }}</p></section>
+<section class="signatures"><div><strong>ผู้ออกเอกสาร (ผู้ขาย)</strong><div class="signature-space"></div><p>ลงชื่อ / วันที่</p></div><div><strong>ผู้อนุมัติเอกสาร (ผู้ขาย)</strong><div class="signature-space"></div><p>ลงชื่อ / วันที่</p></div><div><strong>ผู้รับเอกสาร (ลูกค้า)</strong><div class="signature-space"></div><p>ลงชื่อ / วันที่</p></div><div><strong>ตราประทับ</strong><div class="seal"></div><p>บริษัท / หน่วยงาน</p></div></section>
+<footer class="footnote">รูปแบบอ้างอิงตัวอย่างเอกสาร PEAK · เอกสารจำลองสำหรับทดสอบ ไม่ใช่เอกสารที่ออกโดย PEAK</footer>
+</div>
+</main>
+</body>
+</html>

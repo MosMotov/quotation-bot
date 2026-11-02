@@ -1,0 +1,18 @@
+{
+  "printer_3000_per_device_two": {
+    "request_type": "SPECIFICATION", "category": "Printer", "quantity": 2,
+    "extra_constraints": {"monthly_print_volume": 3000}
+  },
+  "dell_printer_four": {
+    "request_type": "SPECIFICATION", "category": "Printer", "brand": "Dell", "quantity": 4
+  },
+  "razer_mouse_one": {
+    "request_type": "SPECIFICATION", "category": "Mouse", "brand": "Razer", "quantity": 1
+  },
+  "paired_notebook_two": {
+    "request_type": "SPECIFICATION", "category": "Notebook", "quantity": 2,
+    "extra_constraints": {
+      "memory_storage_configuration": "(installed_ram_gb = 16 GB AND ssd_gb = 1024 GB) OR (installed_ram_gb = 32 GB AND ssd_gb = 512 GB)"
+    }
+  }
+}

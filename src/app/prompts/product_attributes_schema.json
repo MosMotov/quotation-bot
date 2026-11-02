@@ -1,0 +1,18 @@
+{
+  "type": "object", "additionalProperties": false, "required": ["rows"],
+  "properties": {"rows": {"type": "array", "items": {
+    "type": "object", "additionalProperties": false,
+    "required": ["source_id", "row_hash", "attributes"],
+    "properties": {
+      "source_id": {"type": "string"}, "row_hash": {"type": "string"},
+      "attributes": {"type": "array", "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["key", "value_type", "value_json", "unit", "evidence"],
+        "properties": {
+          "key": {"type": "string"}, "value_type": {"type": "string", "enum": ["number", "text", "boolean", "json"]},
+          "value_json": {"type": "string"}, "unit": {"type": ["string", "null"]}, "evidence": {"type": "string"}
+        }
+      }}
+    }
+  }}}
+}
