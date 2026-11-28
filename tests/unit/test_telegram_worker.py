@@ -30,7 +30,7 @@ def test_poll_conflict_yields_only_to_a_registered_replacement(tmp_path, monkeyp
         calls.append(request)
         return httpx.Response(409, json={"ok": False, "description": "Conflict"})
     worker = TelegramWorker(HttpTelegramGateway("test", httpx.Client(transport=httpx.MockTransport(conflict))),
-                            RecordingWorkflow(), 1, sleep=lambda _: None)
+                            RecordingWorkflow(), 1, sleep=lambda _: None, standby_file=data / "telegram-standby")
     worker.run(max_cycles=2)
     assert (data / "telegram-standby").exists() == standby
     assert len(calls) == (1 if standby else 2)

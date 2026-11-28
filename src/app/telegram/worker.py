@@ -40,7 +40,7 @@ def yield_to_new_installation():
 class TelegramWorker:
     def __init__(
         self, gateway: TelegramGateway, workflow: TelegramWorkflowService, timeout: int,
-        *, sleep=time.sleep, retry_seconds=2, max_backoff_seconds=60, monitor=None,
+        *, sleep=time.sleep, retry_seconds=2, max_backoff_seconds=60, monitor=None, standby_file=None,
     ) -> None:
         self.gateway = gateway
         self.workflow = workflow
@@ -50,11 +50,12 @@ class TelegramWorker:
         self.retry_seconds = retry_seconds
         self.max_backoff_seconds = max_backoff_seconds
         self.monitor = monitor
+        self.standby_file = standby_file
         self._cycle_error = None
 
     def poll_once(self) -> int:
         self._cycle_error = None
-        if Path("data/telegram-standby").is_file():
+        if self.standby_file is not None and self.standby_file.is_file():
             self.sleep(3)
             return 0
         updates = self.gateway.get_updates(self.offset, self.timeout)
@@ -94,7 +95,7 @@ class TelegramWorker:
                     self.monitor.finish_cycle(units=count, error=self._cycle_error)
                 failures = 0
             except (httpx.HTTPError, TelegramAPIError) as exc:
-                if getattr(exc, "status", None) == 409:
+                if self.standby_file is not None and getattr(exc, "status", None) == 409:
                     yield_to_new_installation()
                 if self.monitor:
                     self.monitor.finish_cycle(error=exc)
@@ -166,7 +167,8 @@ def build_worker(settings: Settings | None = None) -> TelegramWorker:
     if config.email_intake_enabled:
         from app.services.gmail_reconnect import GmailReconnect
         workflow.gmail_reconnect = GmailReconnect(config, gateway)
-    return TelegramWorker(gateway, workflow, config.telegram_poll_timeout_seconds, monitor=monitor)
+    return TelegramWorker(gateway, workflow, config.telegram_poll_timeout_seconds, monitor=monitor,
+                          standby_file=Path("data/telegram-standby"))
 
 
 def main() -> None:
