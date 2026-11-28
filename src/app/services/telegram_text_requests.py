@@ -101,7 +101,7 @@ class TelegramTextRequests:
             self.queue.enqueue_in_session(session, "PROCESS_TELEGRAM_TEXT", {"request_id": row_id, "actor_user_id": message["from"]["id"]},
                 entity_type="TELEGRAM_TEXT_REQUEST", entity_id=row_id, dedupe_key=f"TELEGRAM_TEXT:{row_id}")
             row = session.get(TelegramTextRequest, row_id)
-        self._send_once(row, "received", "รับข้อความแล้ว กำลังตรวจคำขอสินค้า หากข้อมูลไม่ครบจะถามเพิ่มครับ")
+        self._send_once(row, "received", "รับคำขอแล้ว กำลังตรวจสินค้า")
 
     def _context(self, session, row):
         requirements = []
@@ -175,8 +175,8 @@ class TelegramTextRequests:
                              if isinstance(q, str) and q.strip())
         return list(dict.fromkeys(questions))
 
-    def _wait(self, row, questions):
-        for index, part in enumerate(message_parts(["คำขอยังต้องการข้อมูลเพิ่ม", *questions,
+    def _wait(self, row, questions, catalogue_hints=()):
+        for index, part in enumerate(message_parts(["คำขอยังต้องการข้อมูลเพิ่ม", *catalogue_hints, *questions,
                 "กด Reply ที่ข้อความนี้แล้วตอบได้เลยครับ"])):
             self._send_once(row, f"question:{index}", part)
         with self.factory.begin() as session:
@@ -268,7 +268,23 @@ class TelegramTextRequests:
             return
         questions = self._questions(plan)
         if questions:
-            self._wait(row, questions)
+            hints = []
+            references = source["catalogue_context"].get("product_references", [])
+            for line, requirement in enumerate(plan.get("requirements", []), 1):
+                code = requirement.get("exact_sku") or (requirement.get("extra_constraints") or {}).get("model")
+                if not isinstance(code, str) or not code.strip() or requirement.get("quantity") is not None:
+                    continue
+                matches = [ref for ref in references if code.strip().casefold() in {
+                    str(value).strip().casefold() for value in (ref.get("sku_normalized"), ref.get("manufacturer_part_number"),
+                    ref.get("model"), *ref.get("matched_aliases", [])) if value}]
+                brand = requirement.get("brand")
+                if brand:
+                    matches = [ref for ref in matches if str(ref.get("brand", "")).casefold() == brand.casefold()]
+                if matches:
+                    names = [compact(" ".join(filter(None, (ref.get("category"), ref.get("brand"),
+                        ref.get("sku_normalized")))), 100) for ref in matches[:3]]
+                    hints.append(f"รายการ {line} พบในแค็ตตาล็อก: " + ", ".join(names))
+            self._wait(row, questions, hints)
             return
         parser = _StoredPlanParser(plan)
         results = EnquiryDecisionService(self.factory, self.clock, parser=parser, research_queue=self.queue).process_enquiries({
@@ -285,7 +301,6 @@ class TelegramTextRequests:
                 parent = session.get(TelegramTextRequest, stored.parent_request_id, with_for_update=True)
                 if parent.status == "WAITING_INPUT":
                     parent.status = "SUPERSEDED"
-        self._send_once(row, "working", f"คำขอ #{enquiry_id}: กำลังหาแหล่งสินค้าในฐานข้อมูลและเว็บ ราคาและสต็อกจะแสดงตามหลักฐานที่ตรวจได้")
         self.workflow.deliver_enquiry_results(results, check_active=check_active)
         check_active()
         with self.factory.begin() as session:

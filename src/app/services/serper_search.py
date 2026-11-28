@@ -4,7 +4,8 @@ from urllib.parse import urlencode
 
 import httpx
 
-from app.services.google_product_search import result_url
+from app.services.google_product_search import THAI_BUY_SUFFIX, result_url
+from app.services.thai_market import thai_market_rank
 
 ENDPOINT = "https://google.serper.dev/search"
 
@@ -34,10 +35,12 @@ class SerperSearch:
         key = self._key()
         if not key:
             return failed("SERPER_NOT_CONFIGURED", "Serper API key is not configured; set SERPER_API_KEY or SERPER_API_KEY_FILE")
+        retail = THAI_BUY_SUFFIX in query
+        candidate_limit = min(max(limit * (2 if retail else 1), 1), 30)
         try:
             with httpx.Client(timeout=self.timeout_seconds, follow_redirects=False, transport=self.transport) as client:
                 response = client.post(ENDPOINT, headers={"X-API-KEY": key},
-                    json={"q": query, "gl": "th", "hl": "th", "num": min(max(limit, 1), 30), "page": 1})
+                    json={"q": query, "gl": "th", "hl": "th", "num": candidate_limit, "page": 1})
         except httpx.TimeoutException:
             return failed("SERPER_TIMEOUT", "Serper search timed out; retry the search later")
         except httpx.HTTPError:
@@ -74,10 +77,15 @@ class SerperSearch:
             seen.add(url)
             result["results"].append({"id": str(len(seen)), "url": url, "title": title[:250],
                 "snippet": item.get("snippet", "")[:1000] if isinstance(item.get("snippet", ""), str) else ""})
-            if len(result["results"]) >= limit:
+            if len(result["results"]) >= candidate_limit:
                 break
         if skipped:
             result["warnings"] = [f"Skipped {skipped} invalid or non-public search results"]
         if payload["organic"] and not result["results"]:
             return failed("SERPER_INVALID_RESPONSE", "Serper returned no usable public search links")
+        if retail:
+            ranked = sorted((thai_market_rank(hit["url"], hit["title"] + " " + hit["snippet"]), index, hit)
+                            for index, hit in enumerate(result["results"]))
+            result["results"] = [hit for rank, _, hit in ranked if rank < 2]
+        result["results"] = result["results"][:limit]
         return result

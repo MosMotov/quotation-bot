@@ -51,6 +51,7 @@ class _FailingClassifier:
 
 def _handler(factory, gateway, classifier, tmp_path):
     workflow = TelegramWorkflowService(
+        email_intake_enabled=True,
         factory=factory,
         clock=FixedTrialClock(),
         gateway=gateway,

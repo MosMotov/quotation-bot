@@ -108,6 +108,8 @@ input[type="file"] { padding: 7px; }
 input[type="file"]::file-selector-button { margin-right: 12px; padding: 7px 13px; border: 0; border-radius: 8px; background: #efedff; color: #5431c5; }
 button, .button { min-height: 46px; gap: 14px; padding: 10px 20px; border: 1px solid var(--text); border-radius: 999px; background: var(--text); color: #fff; font-size: .83rem; font-weight: 750; letter-spacing: 0; text-transform: none; }
 button:hover, .button:hover { border-color: #383842; background: #383842; color: #fff; }
+.web-offer-review .review-check { display: flex; align-items: flex-start; gap: 10px; }
+.web-offer-review .review-check input { flex: 0 0 20px; width: 20px; height: 20px; min-height: 0; margin: 2px 0 0; }
 .button.secondary { border-color: var(--border); background: #fff; color: var(--text); }
 .button.secondary:hover { background: #f3f4f7; color: var(--text); }
 .notice { margin-bottom: 18px; padding: 16px 20px; border: 1px solid #dad7f6; border-radius: 16px; background: #f5f3ff; color: #3e3472; }

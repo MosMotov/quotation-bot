@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from app.domain.enums import EnquiryStatus, RejectionCode, RequestType
-from app.domain.catalogue_contract import attribute_key, attribute_matches, category_constraint_status, needs_attribute_review
+from app.domain.catalogue_contract import attribute_key, attribute_matches, attribute_value_key, category_constraint_status, needs_attribute_review
 from app.domain.specifications import NUMERIC_ATTRIBUTES, SPEC_KEYS, constraint_evidence, numeric_constraint_status
 from app.domain.attribute_queries import base_attribute_key, numeric_attribute_status
 from app.domain.pricing import PricingPolicy, TrialPricingPolicy
@@ -55,8 +55,11 @@ def missing_requirement_fields(requirements: RequirementSet) -> list[str]:
 
 
 def extra_constraint_checks(product, requirements):
+    if not requirements.extra_constraints:
+        return []
     from app.domain.configuration_constraints import CONFIGURATION_KEYS, configuration_check
     from app.domain.catalogue_contract import product_type_evidence
+    from app.domain.monitor_shape import screen_shape, simple_screen_shape
     from app.domain.print_volume import monthly_volume_check
     attributes = {attribute_key(key): value for key, value in product.attributes.items()}
     for field in ("brand", "cpu_family", "os_edition", "installed_ram_gb", "max_ram_gb",
@@ -77,15 +80,42 @@ def extra_constraint_checks(product, requirements):
             continue
         base = NUMERIC_ATTRIBUTES.get(canonical, base_attribute_key(canonical))
         actual = attributes.get(canonical, attributes.get(base))
+        if canonical == "interface" and actual is None:
+            ports = attributes.get("ports")
+            if isinstance(ports, list) and ports and all(isinstance(port, str) for port in ports):
+                actual = " AND ".join(ports)
+            elif isinstance(ports, str):
+                actual = ports
+        if canonical == "model" and isinstance(expected, str) and any(
+                normalize_sku(expected) == normalize_sku(alias) for alias in product.identifier_aliases):
+            actual = expected
+        if canonical == "model" and isinstance(expected, str):
+            series = attributes.get("product_series")
+            if (isinstance(series, str) and series.strip()
+                    and product.knowledge_evidence.get("product_series", {}).get("status") != "conflict"
+                    and attribute_value_key("model", series) == attribute_value_key("model", expected)):
+                actual = series
         if product.knowledge_evidence.get(base, {}).get("status") == "conflict":
             checks.append({"requirement": key, "requested": expected, "actual": actual, "status": "conflict"})
             continue
+        requested_shape = simple_screen_shape(canonical, expected)
+        if requested_shape and category_constraint_status(product, "Monitor") == "pass":
+            title = product.product_name or ""
+            observed_shape = (simple_screen_shape(canonical, actual) or screen_shape(str(actual))
+                              if actual is not None else screen_shape(title))
+            if observed_shape:
+                check = {"requirement": key, "requested": expected, "actual": observed_shape,
+                         "status": "pass" if observed_shape == requested_shape else "fail"}
+                if actual is None:
+                    check["evidence"] = title
+                checks.append(check)
+                continue
         if canonical == "product_type":
             actual, type_status = product_type_evidence(product)
             if type_status == "conflict":
                 checks.append({"requirement": key, "requested": expected, "actual": None, "status": "conflict"})
                 continue
-        unknown = actual is None or needs_attribute_review({key: expected}, set(attributes))
+        unknown = actual is None or needs_attribute_review({key: expected}, set(attributes) | ({canonical} if actual is not None else set()))
         if not unknown and canonical in NUMERIC_ATTRIBUTES:
             checks.append({"requirement": key, "requested": expected, "actual": actual,
                 "status": numeric_constraint_status(canonical, actual, expected,
@@ -137,15 +167,20 @@ def core_constraint_checks(product, requirements):
     return checks
 
 
-def _product_rejections(
-    product: CatalogueOffer, requirements: RequirementSet, primary_sku_known=False
-) -> list[RejectionCode]:
+def _evaluate_product(product, requirements, primary_sku_known, exact_sku_unknown=False):
+    if product is None:
+        return [RejectionCode.UNKNOWN_SKU], []
+    extra = extra_constraint_checks(product, requirements)
+    core = core_constraint_checks(product, requirements)
+    checks = extra + core
+    if exact_sku_unknown:
+        return [RejectionCode.UNKNOWN_SKU], checks
     codes: list[RejectionCode] = []
     if product.extraction_status not in {'LEGACY','COMPLETE'}:
         codes.append(RejectionCode.CATALOGUE_DATA_UNVERIFIED)
     if not _same_text(product.lifecycle, "Active"):
         codes.append(RejectionCode.INACTIVE_PRODUCT)
-    for check in extra_constraint_checks(product, requirements):
+    for check in extra:
         if check["status"] in {"unknown", "conflict"}:
             codes.append(RejectionCode.EXTRA_CONSTRAINT_UNVERIFIED)
         elif check["status"] == "fail":
@@ -161,40 +196,18 @@ def _product_rejections(
         if product.sku_normalized != requested and (primary_sku_known or
                 (product_part_number != requested and requested not in product.identifier_aliases)):
             codes.append(RejectionCode.SKU_MISMATCH)
-    if requirements.category is not None:
-        category_status = category_constraint_status(product, requirements.category)
-        if category_status == "fail":
-            codes.append(RejectionCode.CATEGORY_MISMATCH)
-        elif category_status in {"unknown", "conflict"}:
-            codes.append(RejectionCode.EXTRA_CONSTRAINT_UNVERIFIED)
-    if (
-        requirements.cpu_family is not None
-        and not _same_text(product.cpu_family, requirements.cpu_family)
-    ):
-        codes.append(RejectionCode.CPU_MISMATCH)
-    if requirements.installed_ram_gb_min is not None and (
-        product.installed_ram_gb is None
-        or product.installed_ram_gb < requirements.installed_ram_gb_min
-    ):
-        codes.append(RejectionCode.RAM_TOO_LOW)
-    if requirements.ssd_gb_min is not None and (product.ssd_gb is None or product.ssd_gb < requirements.ssd_gb_min):
-        codes.append(RejectionCode.SSD_TOO_LOW)
-    if requirements.os_edition is not None and not _same_text(product.os_edition, requirements.os_edition):
-        codes.append(RejectionCode.OS_MISMATCH)
-    if requirements.included_warranty_years_min is not None and product.included_warranty_years is None:
-        codes.append(RejectionCode.WARRANTY_UNVERIFIED)
-    elif requirements.included_warranty_years_min is not None and product.included_warranty_years < requirements.included_warranty_years_min:
-        codes.append(RejectionCode.WARRANTY_TOO_SHORT)
-    if requirements.brand is not None and not _same_text(
-        product.brand, requirements.brand
-    ):
-        codes.append(RejectionCode.BRAND_MISMATCH)
-    if (
-        requirements.screen_size_inches is not None
-        and product.screen_size_inches != requirements.screen_size_inches
-    ):
-        codes.append(RejectionCode.SCREEN_MISMATCH)
-    return codes
+    failures = {"category": RejectionCode.CATEGORY_MISMATCH, "brand": RejectionCode.BRAND_MISMATCH,
+        "cpu_family": RejectionCode.CPU_MISMATCH, "os_edition": RejectionCode.OS_MISMATCH,
+        "installed_ram_gb_min": RejectionCode.RAM_TOO_LOW, "ssd_gb_min": RejectionCode.SSD_TOO_LOW,
+        "included_warranty_years_min": RejectionCode.WARRANTY_TOO_SHORT,
+        "screen_size_inches": RejectionCode.SCREEN_MISMATCH}
+    for check in core:
+        if check["status"] == "fail":
+            codes.append(failures[check["requirement"]])
+        elif check["status"] in {"unknown", "conflict"}:
+            codes.append(RejectionCode.WARRANTY_UNVERIFIED if check["requirement"] == "included_warranty_years_min"
+                else RejectionCode.EXTRA_CONSTRAINT_UNVERIFIED)
+    return codes, checks
 
 
 def _latest_supplier_offers(offers: list[SupplierOffer]) -> list[SupplierOffer]:
@@ -291,13 +304,12 @@ def select_offer(
     for offer in _latest_supplier_offers(supplier_observations):
         product = (products.get(offer.sku_normalized) if offer.identity_status == "legacy"
             else products_by_id.get(offer.catalogue_product_id) if offer.identity_status == "matched" else None)
-        product_codes = (
-            [RejectionCode.UNKNOWN_SKU]
-            if product is None or exact_sku_unknown
-            else _product_rejections(product, requirements, primary_sku_known)
-        )
+        product_codes, checks = _evaluate_product(product, requirements, primary_sku_known, exact_sku_unknown)
         supplier_codes, age_seconds = _supplier_rejections(offer, evaluation_time)
         codes = list(dict.fromkeys(product_codes + supplier_codes))
+        spec_status = ("unknown" if product is None else "fail" if any(row["status"] == "fail" for row in checks)
+            or RejectionCode.SKU_MISMATCH in product_codes else "unknown" if any(row["status"] in {"unknown", "conflict"}
+            for row in checks) or product.extraction_status not in {"LEGACY", "COMPLETE"} else "pass")
         candidates.append(
             CandidateEvaluation(
                 catalogue_product_id=product.id if product else None,
@@ -312,8 +324,7 @@ def select_offer(
                 rejection_codes=codes,
                 validation_details={"quantity_required": requirements.quantity,
                     "knowledge_evidence": product.knowledge_evidence if product else {},
-                    "requirement_checks": (extra_constraint_checks(product, requirements)
-                        + core_constraint_checks(product, requirements)) if product else [],
+                    "requirement_checks": checks, "specification_status": spec_status,
                     "identity_status": "known" if product else "unmapped",
                     "supplier_product_id": offer.supplier_product_id,
                     "source_description": offer.source_description,
@@ -412,8 +423,14 @@ def select_offer(
                 f"{total_cost} THB"
             ),
         )
+    catalogue_only_sku = None
+    if exact_sku_known and not candidates and len(catalogue_products) == 1:
+        product = catalogue_products[0]
+        codes, _ = _evaluate_product(product, requirements, primary_sku_known)
+        if not codes:
+            catalogue_only_sku = product.sku_normalized
     return SelectionResult(
-        status=EnquiryStatus.NO_VALID_OFFER,
+        status=EnquiryStatus.NO_VALID_OFFER, catalogue_only_sku=catalogue_only_sku,
         candidates=candidates,
         explanation="No supplier observation satisfies all deterministic rules",
     )

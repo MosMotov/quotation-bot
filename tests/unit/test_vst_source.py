@@ -72,8 +72,8 @@ def test_analysis_accepts_explicit_kva_to_va_conversion():
     assert validate_analysis([row], response)[0]['attributes']['ups_capacity_va'] == 5000
 
 
-def test_analysis_sums_explicit_installed_ram_modules():
-    evidence = '8GB LPDDR5 on board + LPDDR5 8GB'
+@pytest.mark.parametrize('evidence', ['8GB LPDDR5 on board + LPDDR5 8GB', 'DDR4 8GB*2', '8GBx2'])
+def test_analysis_sums_explicit_installed_ram_modules(evidence):
     row = dict(source_id='one', brand_name='Asus', product_code='PART',
         product_name=evidence, row_hash='a'*64)
     response = {'rows':[{'source_id':'one','row_hash':row['row_hash'],'attributes':[

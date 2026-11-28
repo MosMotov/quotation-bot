@@ -29,7 +29,15 @@ model specifications conflict (for example M185D versus M185), mark exact_sku un
 Use a verbatim contiguous source quotation in evidence for matched or mismatch. Missing, ambiguous or unsupported
 facts are unverified. Do not assume missing features from a product family. Quantity and total budget will
 also be checked by scripts. A partly matching product remains visible with explicit failed/unverified checks.
+Distinguish a manufacturer from its product-line brand. A different label alone does not establish a brand
+contradiction. For example, if HP is requested and the page only labels an exact matching part as Poly,
+mark brand unverified unless the supplied source establishes the relationship or an incompatible manufacturer.
+Never infer a parent/sub-brand relationship from memory. Keep the exact part and all accessory checks separate.
 Do not invent supplier location facts. summary explains what the product is and its match/mismatch in Thai.
+For a curved or flat monitor requirement, use an explicit screen shape or curvature radius belonging to the
+primary model. A curved stand or another model on the same page is not evidence for the screen shape.
+For sustained monthly printing requirements use recommended monthly page volume, never maximum duty cycle,
+toner yield or lifetime volume. The recommended range must include the requested per-device workload.
 
 configuration_checks maps atomic check keys to a field and requested comparison within an alternative.
 Evaluate EVERY atomic check against the SAME selected primary product configuration that has the quoted

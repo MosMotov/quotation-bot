@@ -46,7 +46,17 @@ def supported(verdict, fact, source):
         if isinstance(checked, bool) or not isinstance(checked, (int, float)) or Decimal(str(original)) != Decimal(str(checked)):
             return False
         numbers = re.findall(r"(?<![\w.])[-+]?\d+(?:,\d{3})*(?:\.\d+)?(?![\w.])", verdict.quote)
-        return Decimal(str(original)) in {Decimal(value.replace(",", "")) for value in numbers}
+        if Decimal(str(original)) in {Decimal(value.replace(",", "")) for value in numbers}:
+            return True
+        # Vendors print "512GB" or "1x 32GB". Require the same unit and a whole
+        # measurement, so digits embedded in a part number cannot prove capacity.
+        unit = fact["unit"]
+        if unit not in {"GB", "MB", "TB", "Wh", "W", "Hz", "MHz", "GHz", "mm", "cm", "kg", "mAh"}:
+            return False
+        measures = re.finditer(r"(?<![\w./#-])(?:(\d+)\s*[x×]\s*)?([-+]?\d+(?:,\d{3})*(?:\.\d+)?)"
+                               + re.escape(unit) + r"(?![\w/#-]|\.[\w])", verdict.quote)
+        return any(match[1] in (None, "1") and Decimal(match[2].replace(",", "")) == Decimal(str(original))
+                   for match in measures)
     return isinstance(original, str) and isinstance(checked, str) and original == checked
 
 
@@ -57,7 +67,7 @@ class CodexDatasheetVerifier(CodexDatasheetAnalyser):
 
     @property
     def revision(self):
-        return "datasheet-verifier-v1:" + hashlib.sha256((self.model + self.prompt).encode()).hexdigest()[:24]
+        return "datasheet-verifier-v2:" + hashlib.sha256((self.model + self.prompt).encode()).hexdigest()[:24]
 
     def verify(self, product, sections, facts, source):
         expected = {row["assertion_id"] for row in facts}

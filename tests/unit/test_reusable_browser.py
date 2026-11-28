@@ -59,11 +59,14 @@ def test_search_timeout_cleans_operation_and_allows_next_search():
 
 def test_waiting_search_deadline_includes_queue_time():
     busy = Event()
+    entered = []
     async def launch():
         return Browser()
     runner = ReusableBrowserRunner(launch=launch)
     async def occupying(browser):
-        busy.set()
+        entered.append(True)
+        if len(entered) == 2:
+            busy.set()
         await asyncio.sleep(0.2)
         return 'first'
     async def queued(browser):
@@ -71,10 +74,13 @@ def test_waiting_search_deadline_includes_queue_time():
     try:
         with ThreadPoolExecutor() as executor:
             first = executor.submit(runner.run, occupying, timeout=2)
+            second = executor.submit(runner.run, occupying, timeout=2)
             assert busy.wait(1)
             with pytest.raises(TimeoutError):
                 runner.run(queued, timeout=0.03)
             assert first.result() == 'first'
+            assert second.result() == 'first'
+            assert runner.launch_count == 1
             assert runner.run(queued, timeout=2) == 'second'
     finally:
         runner.close()

@@ -42,7 +42,9 @@ def test_telegram_product_pages_cover_all_options_without_duplicate_messages(pos
     def choices():
         return [button[1] for message in gateway.messages for row in (message[2] or []) for button in row
                 if button[1].startswith("p:")]
-    assert len(choices()) == 5
+    assert len(choices()) == 0 and len(gateway.messages) == 1
+    workflow.handle_update(_callback(8200, f"o:{result.comparison_id}:0"))
+    assert len(choices()) == 5 and len(gateway.messages) == 2
     assert workflow._notification_exists(f"product-options-next:{result.comparison_id}:5")
     assert not workflow._notification_exists(f"product-options-next:{result.comparison_id}:10")
     workflow.handle_update(_callback(8201, f"o:{result.comparison_id}:5"))
@@ -50,6 +52,9 @@ def test_telegram_product_pages_cover_all_options_without_duplicate_messages(pos
     count = len(gateway.messages)
     workflow.handle_update(_callback(8202, f"o:{result.comparison_id}:5"))
     assert len(gateway.messages) == count
+    with factory.begin() as session:
+        observation = session.scalar(select(SupplierObservation).order_by(SupplierObservation.id))
+        observation.stock_qty = 1
     decisions.reevaluate(result.enquiry_id, revision="page-stale-check")
     with pytest.raises(ValueError, match="callback is stale"):
         workflow._send_product_options(result.comparison_id, offset=5)
@@ -97,6 +102,7 @@ def test_telegram_selects_alternative_product_and_preserves_original_prices(post
     gateway = FakeTelegramGateway()
     workflow = _service(factory, gateway, tmp_path / "quotes")
     workflow.deliver_enquiry_results(results)
+    workflow.handle_update(_callback(8100, f"o:{result.comparison_id}:0"))
     assert workflow._notification_exists(f"product-option:{candidate_id}")
     workflow.handle_update(_callback(8101, f"p:{candidate_id}:u"))
     if item_count == 2:

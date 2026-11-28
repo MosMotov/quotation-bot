@@ -58,6 +58,7 @@ def test_restart_after_comparison_resumes_without_duplicate_side_effects(
 
     def restarted_service() -> TelegramWorkflowService:
         return TelegramWorkflowService(
+            email_intake_enabled=True,
             factory=postgres_session_factory,
             clock=FixedTrialClock(),
             gateway=gateway,

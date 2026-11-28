@@ -33,3 +33,13 @@ def test_duty_cycle_cannot_be_approved_as_recommended_volume_even_if_model_agree
 def test_model_number_is_not_numeric_spec_evidence():
     fact = {"key": "capacity", "value": 100, "unit": None}
     assert not supported(verdict(verified_value=100, verified_unit=None, quote="Model P100"), fact, "Model P100")
+
+
+@pytest.mark.parametrize("source,value,unit,expected", [
+    ("Memory 1x 32GB SODIMM", 32, "GB", True), ("Battery 48Wh", 48, "Wh", True),
+    ("SSD 512GB", 512, "GB", True), ("SKU ABC-512GB", 512, "GB", False),
+    ("Memory 2x16GB", 16, "GB", False), ("Link 32Gb", 32, "GB", False),
+    ("Drive 512GB/s", 512, "GB", False)])
+def test_attached_units_require_a_whole_measurement(source, value, unit, expected):
+    fact = {"key": "capacity", "value": value, "unit": unit}
+    assert supported(verdict(verified_value=value, verified_unit=unit, quote=source), fact, source) == expected

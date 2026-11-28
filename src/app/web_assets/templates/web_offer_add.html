@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<article class="card">
+  <h2>เพิ่มเข้าใบเสนอราคา</h2>
+  <p>คำขอ #{{ item.enquiry_id }} · รายการ {{ item.line_no }} · {{ offer.product }} ×{{ item.quantity }}</p>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  <form action="/web-offers/{{ offer.id }}/add" method="post">
+    <input type="hidden" name="evidence_hash" value="{{ offer.evidence_hash }}">
+    <input type="hidden" name="quantity" value="{{ item.quantity }}">
+    <label>ต้นทุนต่อหน่วย (บาท)
+      <input type="number" name="unit_cost_thb" step="0.01" min="0.01" value="{{ offer.unit_cost_thb or '' }}" required autofocus>
+    </label>
+    <button type="submit">เพิ่มเข้าใบเสนอราคา</button>
+  </form>
+</article>
+{% endblock %}

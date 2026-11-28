@@ -17,7 +17,11 @@
     <tr>
       <td><a class="history-id" href="/history/{{ enquiry.history_id }}">{{ enquiry.history_id }}</a><small>{{ enquiry.created_at|bangkok_datetime }}</small></td>
       <td><strong>{{ enquiry.customer_name or enquiry.customer_email or 'Customer not recorded' }}</strong><small>{{ enquiry.customer_email or '—' }}</small><p>{{ enquiry.subject or 'No subject' }}</p><small>Request: {{ enquiry.request_id }}</small></td>
-      <td><span class="badge {{ 'success' if enquiry.status == 'APPROVED' else '' }}">{{ enquiry.status }}</span></td>
+      <td><span class="badge {{ 'success' if enquiry.status == 'APPROVED' else '' }}">{{ 'ยังไม่มีข้อเสนอ supplier ที่ผ่าน' if enquiry.status == 'NO_VALID_OFFER' else enquiry.status }}</span>
+        {% if row.search_outcome.found %}<p><a href="/enquiries/{{ enquiry.id }}#web-offers">พบแหล่งสินค้าจากเว็บ {{ row.search_outcome.found }} รายการ · ดูผลค้นหาและรายการที่เลือก</a></p>{% endif %}
+        {% if row.search_outcome.failed %}<p>ค้นเว็บไม่สำเร็จ {{ row.search_outcome.failed }} รายการ</p>{% endif %}
+        {% if row.search_outcome.not_found %}<p>ค้นเว็บแล้ว ยังไม่พบ {{ row.search_outcome.not_found }} รายการ</p>{% endif %}
+      </td>
       <td>{% if row.quote_count %}<a href="/history/{{ enquiry.history_id }}#quotations">{{ row.quote_count }} quotation{{ 's' if row.quote_count != 1 else '' }}</a>{% else %}<span class="history-muted">No quotations yet</span>{% endif %}</td>
     </tr>
   {% else %}<tr><td colspan="4" class="empty">No enquiries found. ลองเปลี่ยนคำค้นหาหรือตัวกรอง</td></tr>{% endfor %}</tbody>

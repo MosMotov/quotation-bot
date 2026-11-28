@@ -1,3 +1,5 @@
+import os
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -20,6 +22,9 @@ def create_app(
 ) -> FastAPI:
     application = FastAPI(title="MOS Quotation Automation")
     settings = get_settings()
+    if settings.web_login_enabled and (os.getenv("QUOTATION_TUNNEL_LOG") or settings.app_base_url.startswith("https://")):
+        if not settings.web_login_password or not settings.web_login_password.get_secret_value():
+            raise RuntimeError("Web login requires a password before exposing the management pages")
     if settings.web_login_enabled and settings.web_login_password and settings.web_login_password.get_secret_value():
         from app.web_auth import WebPasswordGate
         application.add_middleware(WebPasswordGate, username=settings.web_login_username,

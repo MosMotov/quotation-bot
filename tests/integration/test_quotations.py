@@ -373,7 +373,7 @@ class ExactSkuParser:
         return [self.requirement]
 
 
-def _mixed_source_comparison(factory, tmp_path, *, quantity=5):
+def _mixed_source_comparison(factory, tmp_path, *, quantity=5, stock_a=2, stock_b=3):
     from tests.fixtures.workbooks import (
         catalogue_workbook,
         supplier_a_workbook,
@@ -388,13 +388,13 @@ def _mixed_source_comparison(factory, tmp_path, *, quantity=5):
     imports.import_file(
         "SUPPLIER_A",
         supplier_a_workbook(
-            tmp_path / "supplier-a.xlsx", cost=100, stock=2, metadata="mixed-a"
+            tmp_path / "supplier-a.xlsx", cost=100, stock=stock_a, metadata="mixed-a"
         ),
     )
     imports.import_file(
         "SUPPLIER_B",
         supplier_b_workbook(
-            tmp_path / "supplier-b.xlsx", cost="THB 200.00", stock=3, metadata="mixed-b"
+            tmp_path / "supplier-b.xlsx", cost="THB 200.00", stock=stock_b, metadata="mixed-b"
         ),
     )
     return EnquiryDecisionService(

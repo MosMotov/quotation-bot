@@ -86,6 +86,35 @@ def test_file_preview_and_confirmation_import_once_and_preserve_other_suppliers(
     assert any("เรียบร้อย" in m[1] for m in gateway.messages)
 
 
+def test_no_price_upload_supports_explicit_test_cost_after_restart(postgres_session_factory, tmp_path):
+    factory = postgres_session_factory
+    gateway, workflow, worker, supplier_id, _ = environment(factory, tmp_path)
+    upload_id = receive(factory, workflow, worker, gateway, content=b'SKU,Description,Qty\nM185,Mouse,5\n')
+    row = preview(factory, workflow, worker, upload_id, supplier_id)
+    assert row.status == 'EDITING' and row.preview_json['rows_valid'] == 0
+    previous_revision = row.revision
+    workflow.handle_update(_callback(220, f'i:{upload_id}:v:{row.revision}'))
+    assert worker.run_once()
+    with factory() as session:
+        row = session.get(TelegramSupplierUpload, upload_id)
+        assert row.status == 'READY' and row.preview_json['rows_valid'] == 1
+        assert row.mapping_json['cost'] == {'fixed_thb': '1000'}
+        assert row.preview_json['sample'][0]['cost'] == '1000.00'
+    workflow.handle_update(_callback(221, f'i:{upload_id}:v:{previous_revision}'))
+    assert 'ล่าสุด' in gateway.answers[-1][1]
+    workflow = _service(factory, gateway, tmp_path)
+    worker = JobWorker(workflow.supplier_uploads.queue, 'restarted-fixed-cost',
+        {'TELEGRAM_SUPPLIER_UPLOAD': SupplierUploadJobHandler(workflow.supplier_uploads)})
+    confirm(workflow, worker, row, update_id=300)
+    with factory() as session:
+        uploaded = session.get(TelegramSupplierUpload, upload_id)
+        assert uploaded.status == 'COMPLETED'
+        observation = session.scalar(select(SupplierObservation))
+        assert observation.unit_cost_thb == 1000 and observation.stock_qty == 5
+        audit = session.scalar(select(AuditEvent).where(AuditEvent.action == 'TELEGRAM_SUPPLIER_IMPORT'))
+        assert audit.metadata_json['mapping']['cost'] == {'fixed_thb': '1000'}
+
+
 def test_new_supplier_name_and_pending_upload_survive_workflow_restart(postgres_session_factory, tmp_path):
     factory = postgres_session_factory
     gateway, workflow, worker, supplier_id, other_id = environment(factory, tmp_path)

@@ -18,6 +18,24 @@ def requirements():
     return RequirementSet(request_type="EXACT_SKU", exact_sku="M185", quantity=2, budget=1000)
 
 
+def test_missing_part_in_initial_results_retries_quoted_part_once(monkeypatch):
+    calls = []
+    def capture(self, req, query=None):
+        calls.append(query)
+        page = captured_page(text='Other unrelated mouse') if len(calls) == 1 else captured_page()
+        return {'results': [page], 'pages': [page], 'query': query or 'broad query'}
+    monkeypatch.setattr(GoogleSupplierSearch, '_discover_and_capture', capture)
+    search = GoogleSupplierSearch(config=config(), analyser=SimpleNamespace(
+        analyse=lambda req, pages: {'1': analysis()}, model='test', reasoning_effort='medium'))
+    result = search.search(requirements())
+    assert result['status'] == 'FOUND' and len(calls) == 2 and calls[-1] == '"M185"'
+    calls.clear()
+    monkeypatch.setattr(GoogleSupplierSearch, '_discover_and_capture', lambda self,req,query=None:
+        calls.append(query) or {'results': [captured_page(text='Other mouse')], 'pages': [captured_page(text='Other mouse')]})
+    assert search.search(requirements())['status'] == 'NOT_FOUND'
+    assert len(calls) == 2
+
+
 def captured_page(**changes):
     return {"id": "1", "url": "https://shopee.co.th/m185-i.123.456", "title": "Logitech M185",
             "snippet": "Google result", "text": "Logitech M185 Price 399 THB In stock: 3 units Wireless mouse",
@@ -47,6 +65,37 @@ def test_google_results_include_any_store_and_deduplicate_redirects():
     assert [r["title"] for r in results] == ["Shopee", "Other shop"]
     assert "site:" not in search_query(requirements())
     assert "M185" in search_query(requirements())
+
+
+def test_curved_monitor_needs_product_specific_shape_evidence():
+    req = RequirementSet(request_type="SPECIFICATION", brand="Dell", category="Monitor", quantity=1,
+        extra_constraints={"display_features": "curved"})
+    assert search_query(req) == "จอโค้ง Dell ราคา ร้านไทย"
+    details = [
+        ("P2424HT", "Flat Screen"),
+        ("P2424HT-UNKNOWN", "Full HD touch monitor"),
+        ("P2424HT-STAND", "Curved stand"),
+        ("U4025QW", "Curved monitor"),
+        ("S3422DWG", "1800R"),
+    ]
+    pages = [captured_page(id=str(index), url=f"https://shop.example/product/{model}", title=f"Dell {model}",
+        text=f"Dell {model} Monitor | {quote} | Price 399 THB In stock")
+        for index, (model, quote) in enumerate(details)]
+
+    def analyse(original, batch):
+        return {page["id"]: analysis(page_id=page["id"], product=page["title"], stock_count=None,
+            stock_evidence="In stock",
+            checks=[{"requirement": key, "status": "matched", "evidence": quote}
+                    for key, quote in [("brand", "Dell"), ("category", "Monitor"),
+                        ("product_identity", page["title"]), ("extra_constraints.display_features", details[int(page["id"])][1])]])
+            for page in batch}
+
+    search = GoogleSupplierSearch(config=config(), capture=lambda _: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="medium"), use_cache=False)
+    result = search._search_once(req)
+    assert result["status"] == "FOUND"
+    assert [row["product"] for row in result["offers"]] == ["Dell U4025QW", "Dell S3422DWG"]
+    assert all(row["unverified"] == ["quantity"] for row in result["offers"])
 
 
 @pytest.mark.parametrize("url", ["file:///secret", "http://127.0.0.1", "https://10.0.0.1/p",
@@ -218,7 +267,10 @@ def test_captcha_is_a_failure_instead_of_no_products():
 def test_codex_only_receives_page_data_and_explicit_model(monkeypatch):
     def run(command, **kwargs):
         assert command[command.index("--model") + 1] == "gpt-6-luna"
-        assert 'model_reasoning_effort="high"' in command
+        assert 'model_reasoning_effort="medium"' in command
+        schema = json.loads(Path(command[command.index('--output-schema') + 1]).read_text(encoding='utf-8'))
+        assert 'exact_sku' in schema['$defs']['Evidence']['properties']['requirement']['enum']
+        assert 'exact_sku: M185' not in schema['$defs']['Evidence']['properties']['requirement']['enum']
         assert 'web_search="disabled"' in command and "features.shell_tool=false" in command
         assert "--ignore-user-config" in command and "--ephemeral" in command
         payload = kwargs["input"].split("UNTRUSTED SOURCE DATA:\n", 1)[1]
@@ -228,6 +280,152 @@ def test_codex_only_receives_page_data_and_explicit_model(monkeypatch):
     monkeypatch.setattr("app.parsers.codex_web_products.subprocess.run", run)
     result = CodexWebProductAnalyser().analyse(requirements(), [captured_page()])
     assert result["1"]["product"] == "Logitech M185"
+
+
+def test_exact_part_number_takes_priority_over_model_name():
+    search = GoogleSupplierSearch(config=config())
+    queries = []
+    search._search_once = lambda req, *, query: queries.append(query) or {'status': 'FOUND', 'offers': []}
+    search.search(RequirementSet(request_type="EXACT_SKU", brand="HP", exact_sku="9T9J6AA",
+        quantity=1, extra_constraints={"model": "Poly Voyager Focus 2"}))
+    assert queries == ["HP 9T9J6AA ราคา ร้านไทย"]
+
+
+def test_empty_part_search_retries_model_without_relaxing_requested_part():
+    search = GoogleSupplierSearch(config=config())
+    calls = []
+    def search_once(request, *, query):
+        calls.append((request.exact_sku, query))
+        return {'status': 'NOT_FOUND', 'offers': []}
+    search._search_once = search_once
+    search.search(RequirementSet(request_type='EXACT_SKU', brand='MSI', exact_sku='EdgeXpert-1SSCN-BGB104T5G',
+        quantity=1, extra_constraints={'model': 'DGX Spark EdgeXpert'}))
+    assert len(calls) == 2
+    assert all(sku == 'EdgeXpert-1SSCN-BGB104T5G' for sku, _ in calls)
+    assert 'DGX Spark EdgeXpert' in calls[1][1]
+
+
+def test_short_model_search_includes_product_type():
+    search = GoogleSupplierSearch(config=config())
+    calls = []
+    search._search_once = lambda request, *, query: calls.append(query) or {'status': 'NOT_FOUND', 'offers': []}
+    search.search(RequirementSet(request_type='SPECIFICATION', quantity=1, category='Accessory',
+        extra_constraints={'model': 'TS1', 'product_type': 'TV Stand'}))
+    assert calls == ['TS1 TV Stand ราคา ร้านไทย']
+
+
+def test_marketplace_access_gates_are_detected_with_generic_page_titles():
+    from app.services.google_product_search import blocked_page
+    assert blocked_page({'url': 'https://shopee.co.th/verify/traffic/error', 'title': 'Shopee Thailand'})
+    assert blocked_page({'url': 'https://shop.tiktok.com/th/pdp/ts1',
+        'text': '{"message":"The product is not currently available in your country or region."}'})
+    assert not blocked_page({'url': 'https://shop.example/product/ts1', 'title': 'TV Stand TS1',
+        'text': 'TV Stand TS1 32-65 inch Price 1000 THB'})
+
+
+def test_web_analysis_runs_two_batches_concurrently_and_keeps_all_pages():
+    from threading import Barrier
+    ready = Barrier(2)
+    pages = [captured_page(id=str(i), url=f"https://shop.example/{i}") for i in range(1, 9)]
+    def analyse(req, batch):
+        ready.wait(timeout=5)
+        return {page["id"]: analysis(page_id=page["id"]) for page in batch}
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="high"))
+    result = search.search(requirements())
+    assert len(result["offers"]) == 8
+    assert result["coverage"]["analysed"] == 8
+    assert result["timing"]["analysis_workers"] == 2
+
+
+def test_exact_part_prefilter_preserves_all_sources_but_skips_unverifiable_pages():
+    pages = [captured_page(), captured_page(id="2", url="https://shop.example/m185d",
+        text="Logitech M185D Price 399 THB in stock", structured_data=[])]
+    calls = []
+    def analyse(req, batch):
+        calls.extend(page["id"] for page in batch)
+        return {"1": analysis()}
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="high"))
+    result = search.search(requirements())
+    assert calls == ["1"]
+    assert result["coverage"]["readable"] == 2
+    assert result["coverage"]["prefiltered_pages"][0]["page_id"] == "2"
+    assert not result["coverage"]["partial"]
+
+
+def test_partial_codex_response_keeps_unique_expected_pages(monkeypatch):
+    from app.parsers.codex_web_products import PageAnalyses
+    response = PageAnalyses(pages=[analysis(), analysis(page_id="2"),
+        analysis(page_id="2"), analysis(page_id="unexpected")])
+    monkeypatch.setattr(CodexWebProductAnalyser, "_run", lambda *args: response)
+    pages = [captured_page(id=str(i)) for i in (1, 2, 3)]
+    assert list(CodexWebProductAnalyser().analyse(requirements(), pages)) == ["1"]
+
+
+def test_missing_analysis_retries_only_missing_page_and_preserves_success():
+    pages = [captured_page(id=str(i), url=f"https://shop.example/{i}") for i in (1, 2)]
+    calls = []
+    def analyse(req, batch):
+        calls.append([page["id"] for page in batch])
+        page = batch[0] if len(batch) > 1 else batch[-1]
+        return {page["id"]: analysis(page_id=page["id"])}
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="high"))
+    result = search.search(requirements())
+    assert calls == [["1", "2"], ["2"]]
+    assert result["status"] == "FOUND" and len(result["offers"]) == 2
+    assert result["coverage"]["analysed"] == 2 and not result["coverage"]["partial"]
+
+
+def test_page_failures_are_partial_search_with_separate_diagnostics():
+    pages = [captured_page(), captured_page(id="2", status="failed", error="HTTP 403"),
+             captured_page(id="3", text="...", title="")]
+    calls = []
+    def analyse(req, batch):
+        calls.extend(page["id"] for page in batch)
+        return {"1": analysis(is_product=False)}
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="high"))
+    result = search.search(requirements())
+    assert calls == ["1"]
+    assert result["status"] == "NOT_FOUND"
+    assert result["coverage"]["analysed"] == 1
+    assert len(result["coverage"]["capture_failures"]) == 2
+    assert not result["coverage"]["analysis_failures"]
+
+
+def test_failed_batch_falls_back_to_pages_without_discarding_other_results():
+    pages = [captured_page(id=str(i), url=f"https://shop.example/{i}") for i in (1, 2)]
+    def analyse(req, batch):
+        if len(batch) > 1 or batch[0]["id"] == "2":
+            raise ValueError("Codex page analysis failed")
+        return {"1": analysis()}
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": pages, "pages": pages},
+        analyser=SimpleNamespace(analyse=analyse, model="test", reasoning_effort="high"))
+    result = search.search(requirements())
+    assert result["status"] == "FOUND" and len(result["offers"]) == 1
+    assert result["coverage"]["partial"]
+    assert result["coverage"]["analysis_failures"][0]["page_id"] == "2"
+
+
+@pytest.mark.parametrize("brand_status,sku_status,found", [
+    ("unverified", "matched", True), ("mismatch", "matched", False),
+    ("unverified", "unverified", False),
+])
+def test_exact_part_keeps_unknown_manufacturer_label_with_explicit_uncertainty(brand_status, sku_status, found):
+    page = captured_page()
+    req = requirements().model_copy(update={"brand": "HP"})
+    extracted = analysis(checks=[
+        {"requirement": "brand", "status": brand_status, "evidence": "Logitech M185"},
+        {"requirement": "exact_sku", "status": sku_status, "evidence": "Logitech M185"},
+        {"requirement": "product_identity", "status": "matched", "evidence": "Logitech M185"}])
+    search = GoogleSupplierSearch(config=config(), capture=lambda req: {"results": [page], "pages": [page]},
+        analyser=SimpleNamespace(analyse=lambda *args: {"1": extracted}, model="test", reasoning_effort="high"))
+    result = search.search(req)
+    assert bool(result["offers"]) == found
+    if found:
+        assert "brand" in result["offers"][0]["unverified"]
 
 
 def test_real_browser_script_captures_full_html_text_and_jsonld(tmp_path, monkeypatch):

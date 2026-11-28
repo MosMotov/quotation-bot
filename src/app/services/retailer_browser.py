@@ -25,24 +25,27 @@ class ReusableBrowserRunner:
             if self._loop is None:
                 self._loop = asyncio.new_event_loop()
                 self._operation_lock = asyncio.Lock()
+                self._operation_slots = asyncio.Semaphore(2)
                 self._thread = Thread(target=self._loop.run_forever,
                                       name='retailer-browser', daemon=True)
                 self._thread.start()
 
     async def _execute(self, operation):
-        async with self._operation_lock:
-            if self._browser is None or not self._browser.is_connected():
-                if self._browser is not None:
-                    await self._browser.close()
-                if self.launch:
-                    self._browser = await self.launch()
-                else:
-                    from playwright.async_api import async_playwright
-                    if self._playwright is None:
-                        self._playwright = await async_playwright().start()
-                    self._browser = await self._playwright.chromium.launch(headless=True)
-                self.launch_count += 1
-            return await operation(self._browser)
+        async with self._operation_slots:
+            async with self._operation_lock:
+                if self._browser is None or not self._browser.is_connected():
+                    if self._browser is not None:
+                        await self._browser.close()
+                    if self.launch:
+                        self._browser = await self.launch()
+                    else:
+                        from playwright.async_api import async_playwright
+                        if self._playwright is None:
+                            self._playwright = await async_playwright().start()
+                        self._browser = await self._playwright.chromium.launch(headless=True)
+                    self.launch_count += 1
+                browser = self._browser
+            return await operation(browser)
 
     def run(self, operation, *, timeout):
         self._start()

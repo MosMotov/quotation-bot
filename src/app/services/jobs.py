@@ -8,7 +8,7 @@ from threading import Event, Thread
 from typing import Any
 
 import httpx
-from sqlalchemy import and_, case, or_, select, tuple_, update
+from sqlalchemy import and_, case, or_, select, text, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
@@ -37,10 +37,34 @@ class DurableJobQueue:
         clock: Clock,
         *,
         lease_seconds: int = 120,
+        job_types=None,
     ) -> None:
         self.factory = factory
         self.clock = clock
         self.lease_seconds = lease_seconds
+        self.job_types = tuple(job_types) if job_types is not None else None
+
+    def enqueue_reevaluation(self, session, enquiry_id, revision):
+        session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                        {"key": f"reevaluation:{enquiry_id}"})
+        pending = session.scalars(select(Job).where(Job.job_type == "REEVALUATE_ENQUIRY",
+            Job.entity_type == "ENQUIRY", Job.entity_id == enquiry_id, Job.status == JobStatus.PENDING,
+            ~Job.payload_json.has_key("research_deadline")).order_by(Job.id).with_for_update()).all()
+        if pending:
+            job = pending[0]
+            job.payload_json = {**job.payload_json, "revision": revision}
+            for duplicate in pending[1:]:
+                duplicate.status = JobStatus.CANCELLED
+                duplicate.finished_at = self.clock.now()
+                duplicate.last_error = f"Merged into reevaluation job {job.id}"
+                self._record(session, duplicate, "JOB_COALESCED", JobStatus.PENDING, JobStatus.CANCELLED)
+            return job
+        job = self.enqueue_in_session(session, "REEVALUATE_ENQUIRY",
+            {"enquiry_id": enquiry_id, "revision": revision}, entity_type="ENQUIRY", entity_id=enquiry_id,
+            dedupe_key=f"reevaluate:{enquiry_id}:{revision}")
+        if job.status == JobStatus.PENDING:
+            job.available_at = max(job.available_at, self.clock.now() + timedelta(seconds=5))
+        return job
 
     def enqueue_in_session(self, session, job_type, payload, *, entity_type, entity_id, dedupe_key):
         now = self.clock.now()
@@ -171,6 +195,7 @@ class DurableJobQueue:
             WorkflowEvent.payload_json["run_key"].astext.is_not(None)).distinct()
         # Interactive requests must not sit behind a whole-catalogue enrichment backlog.
         priority = case(
+            (Job.job_type == 'ENRICH_SUPPLIER_CATALOGUE', 3),
             (Job.job_type == "REEVALUATE_ENQUIRY", 1),
             (Job.job_type.not_in(("DISCOVER_PRODUCT_DOCUMENTS", "ANALYSE_PRODUCT_DOCUMENT")), 0),
             (Job.payload_json["requested_keys"].astext != "[]", 2),
@@ -184,6 +209,7 @@ class DurableJobQueue:
                 .where(
                     Job.status == JobStatus.PENDING,
                     Job.available_at <= now,
+                    *([Job.job_type.in_(self.job_types)] if self.job_types is not None else []),
                 )
                 .order_by(priority, Job.available_at, Job.id)
                 .with_for_update(skip_locked=True)
@@ -209,6 +235,7 @@ class DurableJobQueue:
                 .where(
                     Job.status == JobStatus.RUNNING,
                     or_(Job.locked_at.is_(None), Job.locked_at < cutoff),
+                    *([Job.job_type.in_(self.job_types)] if self.job_types is not None else []),
                 )
                 .order_by(Job.id)
                 .with_for_update(skip_locked=True)

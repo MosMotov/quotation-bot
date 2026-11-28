@@ -31,6 +31,23 @@ def test_search_uses_google_thailand_json_without_restricting_stores():
     assert "private-test-key" not in json.dumps(result)
 
 
+def test_thai_purchase_queries_prioritize_local_stores_before_truncation():
+    def respond(request):
+        assert json.loads(request.content) == {
+            "q": "Yealink RCH40 ราคา ร้านไทย", "gl": "th", "hl": "th", "num": 6, "page": 1}
+        return httpx.Response(200, json={"organic": [
+            {"title": "Foreign", "link": "https://store.co.za/rch40"},
+            {"title": "Other currency", "link": "https://other-store.example/rch40", "snippet": "Buy for £132.00"},
+            {"title": "Dollar price", "link": "https://dollar-store.example/rch40", "snippet": "Buy for $139.00"},
+            {"title": "Global", "link": "https://shop.example/rch40"},
+            {"title": "Thai domain", "link": "https://shop.co.th/rch40"},
+            {"title": "Thai prices", "link": "https://merchant.example/rch40", "snippet": "ราคา 2,400 บาท"},
+        ]})
+    result = SerperSearch("test", transport=httpx.MockTransport(respond)).search("Yealink RCH40 ราคา ร้านไทย", limit=3)
+    assert [hit["title"] for hit in result["results"]] == ["Thai domain", "Thai prices", "Global"]
+    assert not result["errors"]
+
+
 @pytest.mark.parametrize("status, body, code", [
     (401, {"message": "invalid key: private-test-key"}, "SERPER_AUTH_FAILED"),
     (403, {"message": "Not enough credits"}, "SERPER_QUOTA_EXHAUSTED"),

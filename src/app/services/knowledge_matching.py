@@ -39,6 +39,8 @@ def apply_knowledge(offer, facts):
             except ValidationError:
                 usable = False
         conflict = not usable or old is not None and old != value
+        if key == "ports" and usable and isinstance(old, list) and all(isinstance(port, str) for port in old):
+            conflict = bool(old) and constraint_evidence("interface", " AND ".join(old), str(value))[0] != "matched"
         if key in SPEC_KEYS:
             existing = [(name, observed) for name, observed in values["attributes"].items()
                         if attribute_key(name) == key and observed is not None]

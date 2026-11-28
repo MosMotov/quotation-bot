@@ -14,7 +14,8 @@ from app.parsers.model_usage import record_model_usage
 
 
 class DatasheetFact(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False,
+                              json_schema_serialization_defaults_required=True)
     section_id: int
     key: str = Field(pattern=r"^[a-z][a-z0-9_]*$")
     value: str | float | bool
@@ -87,7 +88,7 @@ class CodexDatasheetAnalyser:
     def _run(self, prompt, encoded, response_model):
         with tempfile.TemporaryDirectory(prefix="quotation-datasheet-") as directory:
             schema, output = Path(directory) / "schema.json", Path(directory) / "result.json"
-            schema.write_text(json.dumps(response_model.model_json_schema()), encoding="utf-8")
+            schema.write_text(json.dumps(response_model.model_json_schema(mode="serialization")), encoding="utf-8")
             command = [self.cli_path, "exec", "--model", self.model,
                 "-c", 'model_reasoning_effort="high"', "-c", 'approval_policy="never"',
                 "-c", 'web_search="disabled"', "-c", "features.shell_tool=false",
@@ -105,6 +106,8 @@ class CodexDatasheetAnalyser:
             finally:
                 record_model_usage(self.model, response_model.__name__, started, result=result, timed_out=timed_out)
             if result.returncode or not output.is_file():
+                if '"invalid_json_schema"' in result.stdout.replace('\\"', '"'):
+                    raise ValueError("Datasheet output schema rejected: invalid_json_schema")
                 raise ValueError("Codex datasheet analysis failed")
             for line in result.stdout.splitlines():
                 event = json.loads(line)

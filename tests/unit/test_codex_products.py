@@ -14,6 +14,8 @@ def test_codex_analysis_is_cached_and_uses_explicit_auth_home(monkeypatch, tmp_p
         assert kwargs['env']['CODEX_HOME'] == 'existing-auth-home'
         assert 'OPENAI_API_KEY' not in kwargs['env']
         assert '--sandbox' in command and command[command.index('--sandbox')+1] == 'read-only'
+        assert command[command.index('--model') + 1] == 'gpt-6.1-sol'
+        assert 'features.shell_tool=false' in command and 'web_search="disabled"' in command
         output = Path(command[command.index('--output-last-message')+1])
         output.write_text(json.dumps({'rows':[{'source_id':'Sheet:2', 'row_hash':'a'*64,
             'attributes':[{'key':'brand','value_type':'text','value_json':'"Lenovo"',
@@ -24,6 +26,9 @@ def test_codex_analysis_is_cached_and_uses_explicit_auth_home(monkeypatch, tmp_p
     analyser = CodexProductAnalyser(cache_dir=tmp_path, codex_home='existing-auth-home')
     assert analyser.analyse(rows) == analyser.analyse(rows)
     assert len(calls) == 1
+    scoped = CodexProductAnalyser(cache_dir=tmp_path, codex_home='existing-auth-home', attribute_keys=('brand',))
+    scoped.analyse(rows)
+    assert len(calls) == 2
 
 
 def test_codex_repair_reanalyses_only_invalid_rows(monkeypatch, tmp_path):

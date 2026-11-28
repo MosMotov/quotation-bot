@@ -98,8 +98,10 @@ class CodexEnquiryParser:
         return self._parse(enquiry, batch=True)
 
     def _parse(self, enquiry, *, batch):
+        from app.parsers.catalogue_context import prompt_catalogue_context
         catalogue_context = json.dumps(
-            enquiry.get("catalogue_context", {}), ensure_ascii=False
+            prompt_catalogue_context(enquiry.get("catalogue_context") or {},
+                str(enquiry.get("subject") or "") + " " + str(enquiry.get("body") or "")), ensure_ascii=False
         )
         email = json.dumps(
             {

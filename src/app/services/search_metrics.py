@@ -5,6 +5,40 @@ from app.persistence.models import Job, WorkflowEvent
 from app.parsers.model_usage import TOKEN_KEYS
 
 
+def external_search_reason(metrics):
+    if metrics is None:
+        return "UNKNOWN"
+    if metrics.get("evidence_gap_candidates", 0) or metrics.get("identity_review_candidates", 0):
+        return "INCOMPLETE_SUPPLIER_EVIDENCE"
+    return "NO_FULFILLABLE_SUPPLIER_OFFER"
+
+
+def request_outcome_summary(items, external_events):
+    """One denominator per enquiry; repeated comparisons/searches do not inflate rates."""
+    requests = {}
+    for enquiry_id, status in items:
+        requests.setdefault(enquiry_id, []).append(status)
+    external, incomplete, unknown = set(), set(), set()
+    for enquiry_id, reason in external_events:
+        if enquiry_id not in requests:
+            continue
+        external.add(enquiry_id)
+        if reason == "INCOMPLETE_SUPPLIER_EVIDENCE":
+            incomplete.add(enquiry_id)
+        elif reason == "UNKNOWN":
+            unknown.add(enquiry_id)
+    counts = {
+        "supplier_any_item": sum("OFFER_SELECTED" in statuses for statuses in requests.values()),
+        "supplier_all_items": sum(all(s == "OFFER_SELECTED" for s in statuses) for statuses in requests.values()),
+        "external_search": len(external), "external_search_incomplete_evidence": len(incomplete),
+        "external_search_unknown_reason": len(unknown),
+        "unevaluated_requests": sum(None in statuses for statuses in requests.values()),
+    }
+    total = len(requests)
+    return {"requests": total, "counts": counts,
+        "rates": {key: value / total if total else None for key, value in counts.items()}}
+
+
 def supplier_search_metrics(candidates, *, catalogue_count, mode, elapsed_ms):
     gaps, tracked, review, job_ids = 0, 0, 0, set()
     for candidate in candidates:
@@ -20,7 +54,8 @@ def supplier_search_metrics(candidates, *, catalogue_count, mode, elapsed_ms):
         if research.get("job_id"):
             job_ids.add(research["job_id"])
     return {
-        "version": 1, "mode": mode, "evaluation_ms": round(elapsed_ms, 3),
+        "version": 2, "mode": mode, "evaluation_ms": round(elapsed_ms, 3),
+        "specification_outcomes": specification_outcomes(candidates),
         "catalogue_products": catalogue_count, "supplier_candidates": len(candidates),
         "supplier_count": len({row.supplier_id for row in candidates}),
         "eligible_candidates": sum(row.is_eligible for row in candidates),
@@ -28,6 +63,19 @@ def supplier_search_metrics(candidates, *, catalogue_count, mode, elapsed_ms):
         "evidence_gap_candidates": gaps, "identity_review_candidates": review,
         "untracked_evidence_gap_candidates": gaps - tracked, "research_job_ids": sorted(job_ids),
     }
+
+
+def specification_outcomes(candidates):
+    products, unmapped = {}, set()
+    for row in candidates:
+        if row.catalogue_product_id is None:
+            unmapped.add((row.supplier_id, row.sku_normalized))
+            continue
+        products.setdefault(row.catalogue_product_id, set()).add(row.validation_details.get("specification_status", "unknown"))
+    return {"matched_products": sum(value == {"pass"} for value in products.values()),
+        "contradicted_products": sum(value == {"fail"} for value in products.values()),
+        "unverified_products": sum(value not in ({"pass"}, {"fail"}) for value in products.values()),
+        "unmapped_supplier_items": len(unmapped)}
 
 
 def comparison_research_usage(session, metrics):

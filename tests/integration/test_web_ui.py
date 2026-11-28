@@ -1,4 +1,5 @@
 from pathlib import Path
+import pytest
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -37,9 +38,15 @@ def test_existing_mock_documents_have_preview_links_without_backfill(postgres_se
                     created_at=FixedTrialClock().now()))
     client = TestClient(create_app(postgres_session_factory, FixedTrialClock()))
     html = client.get(f"/quotations/{quote.quotation_id}").text
-    assert "http://127.0.0.1:8010/v1/quotations/existing-id/view" in html
-    assert "http://127.0.0.1:8010/v1/quotations/existing-id/document" in html
+    assert "/mock-documents/1/view" in html and "/mock-documents/1/document" in html
+    def provider_get(url, **kwargs):
+        import httpx
+        assert url == "http://127.0.0.1:8010/v1/quotations/existing-id/view"
+        return httpx.Response(200, text="mock quotation", request=httpx.Request("GET", url))
+    monkeypatch.setattr("app.web.httpx.get", provider_get)
+    assert client.get("/mock-documents/1/view").text == "mock quotation"
     config.quotation_provider = "PEAK"
+    assert client.get("/mock-documents/1/view").status_code == 404
     assert "Preview mock quotation" not in client.get(f"/quotations/{quote.quotation_id}").text
 
 
@@ -65,7 +72,7 @@ def test_local_pages_are_available_without_authentication(
 
 
 def test_supplier_preview_precedes_confirm_and_shows_normalized_rows(
-    postgres_session_factory,
+    postgres_session_factory, monkeypatch,
 ) -> None:
     client = TestClient(create_app(postgres_session_factory, FixedTrialClock()))
     with postgres_session_factory() as session:
@@ -95,6 +102,12 @@ def test_supplier_preview_precedes_confirm_and_shows_normalized_rows(
     assert "Confirm import" in preview.text
     token = preview.headers["x-preview-token"]
 
+    def interrupted(*args, **kwargs):
+        raise OSError("temporary failure")
+    with monkeypatch.context() as patch:
+        patch.setattr(SupplierImportService, "import_file", interrupted)
+        with pytest.raises(OSError, match="temporary failure"):
+            client.post(f"/imports/preview/{token}/confirm")
     confirmed = client.post(f"/imports/preview/{token}/confirm", follow_redirects=False)
 
     assert confirmed.status_code == 303

@@ -1,5 +1,6 @@
 """Durable discovery and captured-document analysis for supplier product knowledge."""
 from time import perf_counter
+from urllib.parse import unquote
 from uuid import uuid4
 
 from sqlalchemy import select, text
@@ -8,6 +9,18 @@ from app.persistence.models import Job, KnowledgeProduct, WorkflowEvent
 from app.services.jobs import DomainJobError, InfrastructureJobError
 from app.services.research_queue import enqueue_product, research_key
 from app.parsers.model_usage import collect_model_usage
+from app.parsers.catalogue_context import mentions_reference
+
+
+def identity_rank(entry, identifier, model):
+    # A part number on the result title is stronger than a family name in a snippet.
+    title = " ".join(entry.get("title", "").casefold().split())
+    details = " ".join((entry.get("snippet", "") + " " + unquote(entry["url"])).casefold().split())
+    for score, code, where in ((4, identifier, title), (3, identifier, details),
+                               (2, model, title), (1, model, details)):
+        if code and mentions_reference(where, code):
+            return score
+    return 0
 
 
 class ProductResearchJobs:
@@ -73,6 +86,7 @@ class ProductResearchJobs:
                 self.record(session, product_id, "RESEARCH_IDENTITY_REQUIRED", payload)
             return
         from app.services.document_search import cached_product_documents
+        from app.services.lenovo_psref import model_url, page_model, sibling_configuration
         from app.services.product_knowledge import ProductKnowledgeService
 
         if payload.get("research_phase") == "web_fallback":
@@ -92,44 +106,62 @@ class ProductResearchJobs:
         else:
             with self.factory.begin() as session:
                 cached = cached_product_documents(session, product)
-                if cached["rows"]:
+                official = model_url(brand, product.manufacturer_part_number)
+                sources = [row for row in cached["rows"] if not sibling_configuration(
+                    row["source_url"], brand, product.manufacturer_part_number)]
+                if official and not any(page_model(row["source_url"]) == page_model(official) for row in sources):
+                    sources.insert(0, {"source_url": official})
+                if sources:
                     jobs = []
-                    for row in cached["rows"]:
+                    for row in sources:
+                        version_id = row.get("version_id")
+                        url = row["source_url"]
                         job = self.queue.enqueue_in_session(session, "ANALYSE_PRODUCT_DOCUMENT",
-                            {**payload, "url": row["source_url"], "cached_version_id": row["version_id"]},
+                            {**payload, "url": url, **({"cached_version_id": version_id} if version_id else {})},
                             entity_type="KNOWLEDGE_PRODUCT", entity_id=product_id,
-                            dedupe_key="product-cached-document:" + research_key(payload["run_key"], row["version_id"]))
+                            dedupe_key=("product-cached-document:" + research_key(payload["run_key"], version_id)
+                                if version_id else "product-document:" + research_key(payload["run_key"], url)))
                         jobs.append(job.id)
                     self.queue.enqueue_in_session(session, "DISCOVER_PRODUCT_DOCUMENTS",
                         {**payload, "research_phase": "web_fallback", "cached_job_ids": jobs},
                         entity_type="KNOWLEDGE_PRODUCT", entity_id=product_id,
                         dedupe_key="product-research-fallback:" + payload["run_key"])
                     self.record(session, product_id, "RESEARCH_CACHE_DISCOVERED", {**payload,
-                        "documents": cached["rows"], "has_more": cached["has_more"], "job_ids": jobs})
+                        "documents": sources, "has_more": cached["has_more"], "job_ids": jobs})
                     return
         queries = [f'{brand} "{identifier}" datasheet specifications']
         if model and ' '.join(model.split()).casefold() != ' '.join(identifier.split()).casefold():
             queries.append(f'{brand} "{model}" datasheet specifications')
-        attempted = []
+        attempted, hits = [], {}
+        fallback_error = None
         for query in queries:
             attempted.append(query)
             result = self._search(payload, query)
             code = result.get("error_code")
             if code:
+                if hits:
+                    fallback_error = code
+                    break
                 if code in {"SERPER_NOT_CONFIGURED", "SERPER_AUTH_FAILED", "SERPER_QUOTA_EXHAUSTED"}:
                     raise DomainJobError(code)
                 raise InfrastructureJobError(code)
-            if result['results']:
-                break
-        with self.factory.begin() as session:
             for entry in result["results"]:
                 url = entry["url"]
+                if sibling_configuration(url, brand, product.manufacturer_part_number):
+                    continue
+                rank = identity_rank(entry, identifier, model)
+                hits[url] = max(rank, hits.get(url, 0))
+            if any(rank >= 3 for rank in hits.values()):
+                break
+        urls = sorted(hits, key=hits.get, reverse=True)[:8]
+        with self.factory.begin() as session:
+            for url in urls:
                 self.queue.enqueue_in_session(session, "ANALYSE_PRODUCT_DOCUMENT",
                     {**payload, "url": url}, entity_type="KNOWLEDGE_PRODUCT", entity_id=product_id,
                     dedupe_key="product-document:" + research_key(payload["run_key"], url))
-            self.record(session, product_id, "RESEARCH_DISCOVERED" if result["results"] else "RESEARCH_NO_DOCUMENTS",
+            self.record(session, product_id, "RESEARCH_DISCOVERED" if urls else "RESEARCH_NO_DOCUMENTS",
                 {**payload, "query": query, "queries_attempted": attempted,
-                    "urls": [row["url"] for row in result["results"]]})
+                    "urls": urls, **({"fallback_error": fallback_error} if fallback_error else {})})
 
     def analyse(self, payload):
         return self.run_claimed(payload, lambda: None)

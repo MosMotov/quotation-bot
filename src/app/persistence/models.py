@@ -588,6 +588,7 @@ class Comparison(Base):
 class ComparisonCandidate(Base):
     __tablename__ = "comparison_candidates"
     __table_args__ = (
+        Index("ix_comparison_candidate_comparison_product", "comparison_id", "catalogue_product_id"),
         CheckConstraint(
             "allocated_quantity IS NULL OR allocated_quantity > 0",
             name="ck_comparison_candidate_allocated_quantity",
@@ -686,18 +687,40 @@ class QuotationVersion(Base):
     superseded_at: Mapped[datetime | None] = mapped_column(TZDATETIME)
 
 
+class ManualQuotationItem(Base):
+    __tablename__ = "manual_quotation_items"
+    __table_args__ = (
+        CheckConstraint("quantity > 0 AND unit_selling_price > 0", name="ck_manual_quote_item_amounts"),
+        UniqueConstraint("enquiry_id", "submission_key", name="uq_manual_quote_item_submission"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    enquiry_id: Mapped[int] = mapped_column(ForeignKey("enquiries.id"), index=True)
+    enquiry_item_id: Mapped[int | None] = mapped_column(ForeignKey("enquiry_items.id"))
+    description: Mapped[str] = mapped_column(String(256))
+    sku: Mapped[str | None] = mapped_column(String(100))
+    note: Mapped[str | None] = mapped_column(String(500))
+    quantity: Mapped[int] = mapped_column(Integer)
+    unit_selling_price: Mapped[Decimal] = mapped_column(MONEY)
+    is_current: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    actor: Mapped[str] = mapped_column(String)
+    submission_key: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = mapped_column(TZDATETIME)
+
+
 class QuotationLine(Base):
     __tablename__ = "quotation_lines"
     __table_args__ = (
         UniqueConstraint("quotation_version_id", "line_no", name="uq_quote_line"),
-        CheckConstraint("(catalogue_product_id IS NOT NULL) <> (web_offer_id IS NOT NULL)", name="ck_quote_line_one_source"),
+        CheckConstraint("num_nonnulls(catalogue_product_id, web_offer_id, manual_item_id) = 1"
+                        " AND (enquiry_item_id IS NOT NULL OR manual_item_id IS NOT NULL)", name="ck_quote_line_one_source"),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     quotation_version_id: Mapped[int] = mapped_column(
         ForeignKey("quotation_versions.id")
     )
     line_no: Mapped[int] = mapped_column(Integer)
-    enquiry_item_id: Mapped[int] = mapped_column(ForeignKey("enquiry_items.id"))
+    enquiry_item_id: Mapped[int | None] = mapped_column(ForeignKey("enquiry_items.id"))
+    manual_item_id: Mapped[int | None] = mapped_column(ForeignKey("manual_quotation_items.id"))
     catalogue_product_id: Mapped[int | None] = mapped_column(
         ForeignKey("catalogue_products.id")
     )
@@ -809,6 +832,7 @@ class ExternalAttempt(Base):
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
+        Index("ix_jobs_entity_status", "job_type", "entity_type", "entity_id", "status"),
         Index("ix_jobs_status_locked_at", "status", "locked_at"),
         Index(
             "uq_jobs_dedupe_key",
@@ -848,6 +872,7 @@ class WorkerHeartbeat(Base):
 
 class WorkflowEvent(Base):
     __tablename__ = "workflow_events"
+    __table_args__ = (Index("ix_workflow_events_entity_event", "entity_type", "entity_id", "event_type", "id"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     entity_type: Mapped[str] = mapped_column(String)
     entity_id: Mapped[int] = mapped_column(BigInteger)

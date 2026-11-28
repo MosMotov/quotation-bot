@@ -129,3 +129,81 @@ def test_conflicting_attribute_aliases_are_never_silently_overwritten():
                          category="Notebook", extra_constraints={"GPU": "RTX4050", "gpu_model": "RTX3050"})
     with pytest.raises(ValueError, match="conflicting requirements"):
         normalize_requirements(req, {})
+def test_model_spacing_and_complete_trailing_code_preserve_variants():
+    from app.domain.catalogue_contract import attribute_matches
+    assert attribute_matches("model", "HL-L2460DW", "HL L2460DW")
+    assert attribute_matches("model", "LaserJet Pro 4003dw", "4003DW")
+    assert attribute_matches("model", "LaserJet Pro 4003dw", "4003dw OR 4003dn")
+    for actual, requested in [
+        ("HL-L2460DW", "HL L2460DN"), ("LaserJet Pro 4003dw", "4003"),
+        ("LaserJet Pro 4003dw", "Pro"), ("LaserJet Pro 14003dw", "4003dw"),
+        ("LaserJet Pro 4003dw/TH", "4003dw"), ("4003dw#DEMO", "4003dw"),
+        ("4003dw.2", "4003dw"), ("HL-L2460DW", "HLL2460DW"),
+    ]:
+        assert not attribute_matches("model", actual, requested)
+    assert not attribute_matches("sku", "HL-L2460DW", "HL L2460DW")
+
+
+@pytest.mark.parametrize("actual,requested,expected", [
+    ("Office Home and Business 2024", "Office Home & Business 2024", True),
+    ("Office Home & Business 2024", "Office Home and Business 2024", True),
+    ("Office Home and Business 2021", "Office Home & Business 2024", False),
+    ("Office Home 2024", "Office Home & Business 2024", False),
+    ("AT&T", "AT and T", False),
+])
+def test_model_conjunction_preserves_edition_and_year(actual, requested, expected):
+    from app.domain.catalogue_contract import attribute_matches
+    assert attribute_matches("model", actual, requested) is expected
+
+
+def test_ups_field_aliases_preserve_other_categories_and_conflicts():
+    req = RequirementSet(request_type="SPECIFICATION", quantity=1, category="UPS",
+        extra_constraints={"control_display": "LCD", "rated_voltage_v": "230 V"})
+    assert normalize_requirements(req, {}).extra_constraints == {
+        "display_technology": "LCD", "voltage_v": "230 V"}
+    assert normalize_requirements(req.model_copy(update={"category": "Notebook"}), {}).extra_constraints == req.extra_constraints
+    req.extra_constraints["voltage_v"] = "120 V"
+    with pytest.raises(ValueError, match="conflicting requirements"):
+        normalize_requirements(req, {})
+
+
+@pytest.mark.parametrize("requested,series_status,eligible", [
+    ("Smart-UPS C", "verified", True),
+    ("Smart-UPS C", "conflict", False),
+    ("Smart-UPS SRT", "verified", False),
+    ("SMC1500I-2U", "verified", False),
+])
+def test_ups_series_and_specs_match_supplier_offer(requested, series_status, eligible):
+    req = normalize_requirements(RequirementSet(request_type="SPECIFICATION", quantity=1,
+        category="UPS", brand="APC", extra_constraints={"model": requested,
+            "form_factor": "Rack mount", "rack_height_u": "2 U", "control_display": "LCD",
+            "rated_voltage_v": "230 V", "ups_capacity_va": "1500 VA", "management_feature": "SmartConnect"}), {})
+    product = CatalogueOffer(id=1, sku_normalized="SMC1500I-2UC", brand="APC", category="UPS",
+        cpu_family=None, installed_ram_gb=None, max_ram_gb=None, ssd_gb=None,
+        os_edition=None, included_warranty_years=None, screen_size_inches=None,
+        lifecycle="Active", attributes={"model": "SMC1500I-2UC", "product_series": "Smart-UPS C",
+            "form_factor": "Rack mount", "rack_height_u": 2, "display_technology": "LCD",
+            "voltage_v": 230, "ups_capacity_va": 1500, "management_feature": "SmartConnect"},
+        attribute_units={"rack_height_u": "U", "voltage_v": "V", "ups_capacity_va": "VA"},
+        knowledge_evidence={"product_series": {"status": series_status}})
+    offer = SupplierOffer(id=1, supplier_id=1, sku_normalized="SMC1500I-2UC", unit_cost_thb=1000,
+        stock_qty=2, currency_normalized="THB", source_timestamp=TRIAL_NOW,
+        is_valid=True, validation_codes=[], has_open_conflict=False)
+    result = select_offer(req, [product], [offer], TRIAL_NOW)
+    assert result.candidates[0].is_eligible is eligible
+    assert (result.status == EnquiryStatus.OFFER_SELECTED) is eligible
+
+
+@pytest.mark.parametrize("actual,requested,matched", [
+    ("Rack-mounted", "Rack mount", True),
+    ("Rack Server", "Rack mount", True),
+    ("Tower", "Rack mount", False),
+    ("Not rack mounted", "Rack mount", False),
+    ("Rack mount", "Tower", False),
+    ("M.2 2280", "M.2 2230", False),
+])
+def test_rack_form_factor_uses_explicit_evidence(actual, requested, matched):
+    from app.domain.specifications import constraint_evidence
+    assert (constraint_evidence("form_factor", requested, actual)[0] == "matched") is matched
+
+

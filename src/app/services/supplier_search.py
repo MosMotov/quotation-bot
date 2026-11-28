@@ -93,6 +93,7 @@ class CodexSupplierSearch:
             "Do not run shell commands, read local files, contact suppliers, or place orders. "
             "Use product requirements only in public search queries. Do not invent facts or URLs. "
             "For every required check below, report matched, unverified, or mismatch with page evidence. "
+            "Keep otherwise matching in-stock products even when the published count is below the request. "
             "Quantity is matched only if available stock covers the quantity. Budget covers all units; "
             "a retail web price is not our marked-up selling price. Preserve VAT/currency uncertainty. "
             "Unstated price, inventory count, warranty and unsupported requirements must remain unverified. "
@@ -166,7 +167,7 @@ class CodexSupplierSearch:
         for offer in response.offers:
             if not has_confirmed_stock(offer.model_dump()):
                 continue
-            if any(check.status == "mismatch" for check in offer.checks):
+            if any(check.status == "mismatch" and check.requirement != "quantity" for check in offer.checks):
                 continue
             verified = {
                 check.requirement
@@ -176,7 +177,7 @@ class CodexSupplierSearch:
             unverified = {
                 check.requirement
                 for check in offer.checks
-                if check.status == "unverified" or not check.evidence.strip()
+                if check.status != "matched" or not check.evidence.strip()
             }
             if offer.stock_count is None or offer.stock_count < (requirements.quantity or 1):
                 verified.discard("quantity")

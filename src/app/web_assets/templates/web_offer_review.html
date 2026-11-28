@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<p><a href="/enquiries/{{ item.enquiry_id }}#web-offers">กลับไปคำขอ #{{ item.enquiry_id }}</a></p>
+<article class="card">
+  <h2>บันทึกผลยืนยันจากร้านและเพิ่มใบเสนอราคา</h2>
+  <h3>รายการ {{ item.line_no }} · {{ offer.product }}</h3>
+  <p>{{ offer.supplier }} · จำนวนที่ลูกค้าต้องการ {{ item.quantity }}</p>
+  <p><a href="{{ offer.url }}" target="_blank" rel="noopener noreferrer">เปิดหน้าสินค้าของผู้ขายเพื่อตรวจราคาและสต็อก</a></p>
+  <details open><summary>เงื่อนไขสินค้าที่ลูกค้าต้องการ</summary><p>{{ requirements }}</p></details>
+  <p>ข้อมูลที่ระบบอ่านได้ · ราคา {{ offer.unit_cost_thb if offer.unit_cost_thb is not none else 'ยังยืนยันไม่ได้' }} THB/หน่วย · {{ {'in_stock': 'หน้าเว็บระบุว่ามีสินค้า', 'out_of_stock': 'หน้าเว็บระบุว่าสินค้าหมด'}.get(offer.evidence_json.get('stock_status'), 'ยังยืนยันสต็อกไม่ได้') }}</p>
+  <p>ข้อมูลที่กรอกด้านล่างจะบันทึกเป็นผลตรวจของคุณ พร้อมเก็บหลักฐานเดิมไว้ตรวจสอบย้อนหลัง</p>
+  <p>ใช้บันทึกผลที่โทรสอบถามร้านได้ รวมถึงกรณีหน้าเว็บยังยืนยันราคาไม่ได้หรือเคยระบุว่าสินค้าหมด</p>
+  <p>กรอกราคาซื้อเป็นต้นทุนต่อหน่วย ระบบจะคำนวณราคาขายตามกฎราคาเดิมเมื่อสร้างฉบับร่าง</p>
+  {% if error %}<p role="alert"><strong>{{ error }}</strong></p>{% endif %}
+  {% if not offer.is_current %}
+  <p>ข้อเสนอนี้ถูกแทนที่แล้ว เปิดคำขอเพื่อเลือกรายการล่าสุด</p>
+  {% else %}
+  <form class="web-offer-review" action="/web-offers/{{ offer.id }}/review" method="post">
+    <input type="hidden" name="evidence_hash" value="{{ offer.evidence_hash }}">
+    <input type="hidden" name="quantity" value="{{ item.quantity }}">
+    <p><label>ต้นทุนต่อหน่วยที่ตรวจสอบแล้ว (THB)
+      <input type="number" name="unit_cost_thb" min="0.01" step="0.01" value="{{ values.get('unit_cost_thb', offer.unit_cost_thb if offer.unit_cost_thb is not none else '') }}" required></label></p>
+    <p><label>จำนวนพร้อมขายที่ตรวจสอบแล้ว
+      <input type="number" name="available_quantity" min="{{ item.quantity or 1 }}" step="1" value="{{ values.get('available_quantity', '') }}" required></label></p>
+    <p><label>ผู้ตรวจ <input name="actor" maxlength="100" value="{{ values.get('actor', 'local-user') }}" required></label></p>
+    <p><label>ผลยืนยันจากร้าน เช่น ชื่อผู้ติดต่อ วันที่เวลา ราคา จำนวนพร้อมขาย และรุ่นที่ยืนยัน
+      <textarea name="note" maxlength="2000" placeholder="โทรคุยกับคุณ… วันที่… ยืนยันรุ่น… ราคา… บาท พร้อมขาย… ชิ้น" required>{{ values.get('note', '') }}</textarea></label></p>
+    <p><label class="review-check"><input type="checkbox" name="specifications_confirmed" value="true" required> <span>ตรวจแล้วว่าสินค้า รหัสรุ่น อุปกรณ์ที่รวม และสเปกตรงตามคำขอ</span></label></p>
+    <p><label class="review-check"><input type="checkbox" name="acknowledged" value="true" required> <span>ยืนยันต้นทุนและจำนวนพร้อมขายตามข้อมูลที่กรอก</span></label></p>
+    <button type="submit">ยืนยันและเพิ่มเข้ารายการใบเสนอราคา</button>
+  </form>
+  {% endif %}
+</article>
+{% endblock %}

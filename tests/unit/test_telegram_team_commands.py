@@ -76,11 +76,32 @@ def test_coworker_callback_uses_actual_actor_and_resets_context(team_factory, mo
     monkeypatch.setattr(service, "_record_receipt", lambda *args: receipts.append(args))
     monkeypatch.setattr(service, "_dispatch", lambda _: actors.append(service.actor_user_id))
     service.handle_update({"update_id": 1, "callback_query": {"id": "x", "from": {"id": 22},
-        "message": {"chat": {"id": -100}}, "data": "e:1:n"}})
+        "message": {"chat": {"id": -100}}, "data": "c:1:u"}})
     assert actors == [22]
     assert receipts[-1][2] == 22 and receipts[-1][5] == "COMPLETED"
     assert service.actor_user_id is None
     assert service.allowed_user_id == 11
+
+
+def test_menu_checks_team_and_uses_current_mobile_origin(team_factory, monkeypatch, tmp_path):
+    service = workflow(team_factory)
+    monkeypatch.setattr(service, "_receipt_status", lambda _: None)
+    monkeypatch.setattr(service, "_record_receipt", lambda *args: None)
+    log = tmp_path / "logs" / "mobile.log"
+    log.parent.mkdir()
+    (tmp_path / "mobile-enabled").touch()
+    monkeypatch.setenv("QUOTATION_TUNNEL_LOG", str(log))
+    for index, host in enumerate(("first", "second")):
+        origin = f"https://{host}.trycloudflare.com"
+        log.write_text("INF |  " + origin + "  |")
+        service.handle_update({"update_id": index + 1, "message": message("/menu@quote_bot", chat=11)})
+        links = [url for row in service.gateway.messages[-1][2] for _, url in row]
+        assert len(links) == 11 and all(url.startswith(origin + "/") for url in links)
+    service.handle_update({"update_id": 3, "message": message("/menu", user=12, chat=11)})
+    assert len(service.gateway.messages) == 2
+    log.write_text("ERR Post https://api.trycloudflare.com/tunnel failed")
+    service.handle_update({"update_id": 4, "message": message("/start", chat=11)})
+    assert service.gateway.messages[-1][2] is None and "/menu" in service.gateway.messages[-1][1]
 
 
 def test_revoked_user_cannot_replay_completed_callback_or_edit_message(team_factory, monkeypatch):

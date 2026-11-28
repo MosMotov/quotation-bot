@@ -26,7 +26,7 @@ def test_heartbeats_progress_metrics_and_missing_workers(postgres_session_factor
     assert health.status_code == 200
     workers = health.json()['workers']
     assert workers['job-worker']['status'] == 'healthy'
-    assert workers['gmail-worker']['status'] == 'missing'
+    assert 'gmail-worker' not in workers
     metrics = client.get('/metrics')
     assert 'quotation_worker_cycles_total{worker="job-worker"} 1' in metrics.text
     assert 'quotation_jobs_recovered_total{worker="job-worker"} 2' in metrics.text
@@ -41,7 +41,7 @@ def test_heartbeats_progress_metrics_and_missing_workers(postgres_session_factor
 def test_background_heartbeat_does_not_advance_a_blocked_worker(postgres_session_factory):
     from tests.integration.test_job_queue import MutableClock
     clock = MutableClock()
-    monitor = WorkerMonitor(postgres_session_factory, 'gmail-worker', clock=clock,
+    monitor = WorkerMonitor(postgres_session_factory, 'research-worker', clock=clock,
                             interval_seconds=0.02, stall_seconds=60)
     monitor.start()
     try:
@@ -55,11 +55,11 @@ def test_background_heartbeat_does_not_advance_a_blocked_worker(postgres_session
                     break
             time.sleep(0.02)
         client = TestClient(create_app(postgres_session_factory, clock))
-        state = client.get('/health/workers').json()['workers']['gmail-worker']
+        state = client.get('/health/workers').json()['workers']['research-worker']
         assert state['heartbeat_age_seconds'] == 0
         assert state['progress_age_seconds'] == 61
         assert state['status'] == 'stalled'
-        assert 'gmail-worker' in client.get('/dashboard').text
+        assert 'research-worker' in client.get('/dashboard').text
         assert 'stalled' in client.get('/dashboard').text
     finally:
         monitor.close()

@@ -77,6 +77,23 @@ def rejection_codes(result) -> set[RejectionCode]:
     }
 
 
+@pytest.mark.parametrize(("title", "attributes", "status"), [
+    ("Dell UltraSharp 34 Curved Thunderbolt Hub Monitor", {}, "pass"),
+    ("Dell Flat Screen Monitor", {}, "fail"),
+    ("Dell monitor with curved stand", {}, "unknown"),
+    ("Dell UltraSharp 34 Curved Monitor", {"display_features": "flat"}, "fail"),
+])
+def test_monitor_shape_matches_explicit_catalogue_description(title, attributes, status):
+    req = RequirementSet(request_type=RequestType.SPECIFICATION, quantity=1, category="Monitor",
+        brand="Dell", extra_constraints={"display_features": "curved"})
+    result = select_offer(req, [product(brand="Dell", category="Monitor", product_name=title, attributes=attributes)],
+        [offer()], TRIAL_NOW)
+    checks = result.candidates[0].validation_details["requirement_checks"]
+    shape = next(check for check in checks if check["requirement"] == "display_features")
+    assert shape["status"] == status
+    assert bool(result.selected) == (status == "pass")
+
+
 def test_exact_sku_never_substitutes() -> None:
     result = select_offer(
         exact_requirements(exact_sku="SKU-OTHER"),
@@ -100,6 +117,15 @@ def test_unknown_exact_sku_is_reported() -> None:
 
     assert result.status == EnquiryStatus.NO_VALID_OFFER
     assert RejectionCode.UNKNOWN_SKU in rejection_codes(result)
+
+
+@pytest.mark.parametrize("layout,expected", [("Thai", "SKU-1"), ("US", None), (None, None)])
+def test_exact_specs_without_current_supplier_offer_only_identify_the_catalogue_model(layout, expected):
+    req = exact_requirements(extra_constraints={"keyboard_language": "Thai", "battery_capacity_wh_min": "48 Wh"})
+    row = product(attributes={"keyboard_layout": layout, "battery_capacity_wh": 48}, attribute_units={"battery_capacity_wh": "Wh"})
+    result = select_offer(req, [row], [], TRIAL_NOW)
+    assert result.status == EnquiryStatus.NO_VALID_OFFER and result.selected is None
+    assert result.catalogue_only_sku == expected
 
 
 def test_exact_lookup_alias_selects_original_supplier_code():
@@ -489,7 +515,7 @@ def test_catalogue_text_constraints_are_case_and_whitespace_insensitive() -> Non
     ({"ssd_gb_min": 1024}, {}, RejectionCode.SSD_TOO_LOW),
     ({"cpu_family": "Core Ultra 7"}, {}, RejectionCode.CPU_MISMATCH),
     ({"brand": "Dell"}, {}, RejectionCode.BRAND_MISMATCH),
-    ({"screen_size_inches": 16}, {}, RejectionCode.SCREEN_MISMATCH),
+    ({"screen_size_inches": 16}, {"screen_size_inches": 14}, RejectionCode.SCREEN_MISMATCH),
     ({"extra_constraints": {"keyboard_layout": "US QWERTY"}}, {"attributes": {"keyboard_layout": "Thai QWERTY"}}, RejectionCode.EXTRA_CONSTRAINT_FAILED),
 ])
 def test_exact_sku_still_enforces_customer_configuration(requirements, changes, code):
@@ -502,3 +528,12 @@ def test_exact_sku_matching_specifications_remains_selectable():
     result = select_offer(exact_requirements(installed_ram_gb_min=32, ssd_gb_min=512,
         cpu_family="Core 7", brand="Trial"), [product()], [offer()], TRIAL_NOW)
     assert result.status == EnquiryStatus.OFFER_SELECTED
+
+
+@pytest.mark.parametrize("field,requirement", [("installed_ram_gb", {"installed_ram_gb_min": 16}),
+    ("ssd_gb", {"ssd_gb_min": 512}), ("cpu_family", {"cpu_family": "Core 7"}),
+    ("screen_size_inches", {"screen_size_inches": 14}), ("brand", {"brand": "Trial"})])
+def test_missing_core_evidence_is_unknown_not_a_specification_failure(field, requirement):
+    result = select_offer(exact_requirements(**requirement), [product(**{field: None})], [offer()], TRIAL_NOW)
+    assert rejection_codes(result) == {RejectionCode.EXTRA_CONSTRAINT_UNVERIFIED}
+    assert result.candidates[0].validation_details["requirement_checks"][0]["status"] == "unknown"

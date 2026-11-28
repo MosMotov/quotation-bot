@@ -30,7 +30,28 @@ def test_model_only_request_searches_before_asking_product_type(postgres_session
         assert bool(request.enquiry_id) == bool(quantity)
         if quantity is None:
             assert all('ประเภทสินค้า' not in question for question in request.plan_json['clarification_questions'])
+            assert any('พบในแค็ตตาล็อก' in msg[1] and 'Logitech' in msg[1] for msg in gateway.messages)
     if model == 'M185':
         reference = observed[0]['catalogue_context']['product_references'][0]
         assert reference['model'] == 'M185'
         assert reference['category'] == 'Mouse' and reference['brand'] == 'Logitech'
+
+
+def test_thai_adjacent_alternative_part_number(postgres_session_factory, tmp_path):
+    from app.parsers.catalogue_context import prompt_catalogue_context
+    from app.persistence.models import ProductIdentifier
+    from app.services.decisions import EnquiryDecisionService
+
+    setup(postgres_session_factory, tmp_path, [])
+    with postgres_session_factory.begin() as session:
+        product = session.scalar(select(CatalogueProduct).where(CatalogueProduct.lifecycle == 'Active')
+                                 .order_by(CatalogueProduct.sku_normalized.desc()))
+        code = 'EP2-06630/TH'
+        session.add(ProductIdentifier(catalogue_product_id=product.id, identifier_raw=code,
+            identifier_normalized=code, identifier_type='MPN'))
+        session.flush()
+        query = 'ขอราคาep2-06630/thจำนวน2กล่อง'
+        context = EnquiryDecisionService._catalogue_context(session, product.catalogue_version_id, query_text=query)
+        reference = prompt_catalogue_context(context, query)['product_references'][0]
+        assert reference['sku_normalized'] == product.sku_normalized
+        assert reference['matched_aliases'] == [code]

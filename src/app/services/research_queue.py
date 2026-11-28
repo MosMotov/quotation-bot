@@ -74,10 +74,22 @@ def schedule_research_deadline(session, queue, coverage, previous, *, enquiry_id
 
 def enqueue_product(session, queue, product, *, requested_keys=(), revision="v1"):
     from app.services.knowledge_rollout import research_mode_for
+    from app.persistence.models import Job
     if research_mode_for(product.category) == "off":
         return None
     keys = sorted(set(requested_keys))
     run_key = research_key(product.identity_key, keys, revision)
+    if keys and revision == "v1":
+        # Old extraction failures are terminal in the durable queue. Give a newly
+        # requested gap one run with the corrected schema, retaining its audit trail.
+        jobs = select(Job.id).where(Job.entity_type == "KNOWLEDGE_PRODUCT", Job.entity_id == product.id,
+            Job.job_type.in_(["DISCOVER_PRODUCT_DOCUMENTS", "ANALYSE_PRODUCT_DOCUMENT"]),
+            Job.payload_json["run_key"].astext == run_key)
+        failed_extraction = jobs.where(Job.job_type == "ANALYSE_PRODUCT_DOCUMENT", Job.status == "FAILED",
+            Job.last_error == "Codex datasheet analysis failed").exists()
+        working = jobs.where(Job.status.in_(["RUNNING", "PENDING"])).exists()
+        if session.scalar(select(failed_extraction & ~working)):
+            run_key = research_key(product.identity_key, keys, "datasheet-schema-v2")
     return queue.enqueue_in_session(session, "DISCOVER_PRODUCT_DOCUMENTS",
         {"product_id": product.id, "requested_keys": keys, "run_key": run_key},
         entity_type="KNOWLEDGE_PRODUCT", entity_id=product.id,
@@ -116,7 +128,8 @@ def request_product_research(session, queue, product_id, request_id, *, actor, i
     return job
 
 
-def enqueue_evidence_reevaluations(session, queue, product_id, *, revision, research_job_id=None, supplier_product_id=None):
+def enqueue_evidence_reevaluations(session, queue, product_id, *, revision, research_job_id=None, supplier_product_id=None,
+                                 changed_attribute=None):
     from sqlalchemy import func
     from app.persistence.models import Comparison, ComparisonCandidate, Enquiry, EnquiryItem, EnquiryRequirement, Quotation
 
@@ -138,9 +151,23 @@ def enqueue_evidence_reevaluations(session, queue, product_id, *, revision, rese
         .where(Comparison.id.in_(latest), identity_filter,
             Enquiry.status.in_(["NEW", "NO_VALID_OFFER", "NEEDS_CLARIFICATION", "OFFER_SELECTED", "WAITING_OFFER_CONFIRMATION"]),
             ~select(Quotation.id).where(Quotation.enquiry_id == Enquiry.id).exists()).distinct()).all()
+    if changed_attribute and enquiries:
+        from app.domain.attribute_queries import base_attribute_key
+        from app.domain.catalogue_contract import attribute_key
+        from app.domain.schemas import RequirementSet
+        from app.services.supplier_recovery import requested_knowledge_keys
+        key = base_attribute_key(attribute_key(changed_attribute))
+        key = {"monthly_print_volume": "recommended_monthly_volume", "category": "product_type"}.get(key, key)
+        relevant = set()
+        rows = session.execute(select(EnquiryItem.enquiry_id, EnquiryRequirement.raw_extraction_json)
+            .join(EnquiryRequirement, EnquiryRequirement.enquiry_item_id == EnquiryItem.id)
+            .where(EnquiryItem.enquiry_id.in_(enquiries))).all()
+        for enquiry_id, raw in rows:
+            if not raw.get("requirements") or key in requested_knowledge_keys(RequirementSet.model_validate(raw["requirements"])):
+                relevant.add(enquiry_id)
+        enquiries = [enquiry_id for enquiry_id in enquiries if enquiry_id in relevant]
     for enquiry_id in enquiries:
-        queue.enqueue_in_session(session, "REEVALUATE_ENQUIRY", {"enquiry_id": enquiry_id, "revision": revision},
-            entity_type="ENQUIRY", entity_id=enquiry_id, dedupe_key=f"reevaluate:{enquiry_id}:{revision}")
+        queue.enqueue_reevaluation(session, enquiry_id, revision)
 
 
 def settle_research_job(session, queue, job):
@@ -200,6 +227,9 @@ def research_state(session, coverage):
 def enqueue_import_products(session, queue, *, catalogue_version_id=None, supplier_import_id=None):
     if queue is None:
         return
+    if supplier_import_id is not None:
+        from app.services.supplier_enrichment import enqueue_supplier_enrichment
+        enqueue_supplier_enrichment(session, queue, supplier_import_id)
     if catalogue_version_id is not None:
         ids = select(CatalogueKnowledgeLink.product_id).join(CatalogueProduct,
             CatalogueProduct.id == CatalogueKnowledgeLink.catalogue_product_id).where(

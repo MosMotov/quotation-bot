@@ -113,6 +113,8 @@ class TelegramSupplierImports:
                 headers = row.tables_json[row.table_index]["headers"]
             buttons = [[(compact(header or f"คอลัมน์ {i + 1}", 60), f"i:{upload_id}:h:{field}:{i + 1}:{revision}")]
                        for i, header in enumerate(headers)]
+            if FIELDS[field] == 'cost':
+                buttons.insert(0, [('ใช้ต้นทุนทดสอบ 1,000 บาททุกรายการ', f'i:{upload_id}:v:{revision}')])
             buttons.append([("ไม่ใช้คอลัมน์นี้", f"i:{upload_id}:h:{field}:0:{revision}")])
             # Keep each keyboard comfortably below Telegram's button limits.
             for start in range(0, len(buttons), 40):
@@ -129,7 +131,7 @@ class TelegramSupplierImports:
                 row.reply_message_id = int(message_id)
             return
         with self.factory.begin() as session:
-            revision = args[-1] if action.action in {"table", "column", "confirm"} else None
+            revision = args[-1] if action.action in {"table", "column", "confirm", "test_cost"} else None
             row = self._get(session, upload_id, revision=revision, editable=True)
             if action.action != "confirm":
                 row.reviewed_by_user_id = self.workflow.actor_user_id
@@ -166,6 +168,8 @@ class TelegramSupplierImports:
                         mapping = {key: None if value == column - 1 else value for key, value in mapping.items()}
                     mapping[FIELDS[field]] = column - 1 if column else None
                     row.mapping_json = mapping
+                elif action.action == 'test_cost':
+                    row.mapping_json = {**row.mapping_json, 'cost': {'fixed_thb': '1000'}}
                 else:
                     raise ValueError("คำสั่งนำเข้าไม่ถูกต้อง")
                 row.status = "EDITING"
@@ -251,8 +255,13 @@ class TelegramSupplierImports:
                 summary["error"] = str(exc)
             text = [f"ตรวจไฟล์ #{upload_id} · {row.filename}", f"Supplier: {supplier.name}",
                     "ชีตที่จะนำเข้า: " + ", ".join(s["name"] for s in table["sheets"])]
-            text += [f"{label} ← {table['headers'][mapping[field]] if mapping.get(field) is not None else 'ยังไม่เลือก'}"
-                     for field, label in zip(FIELDS, LABELS)]
+            for field, label in zip(FIELDS, LABELS):
+                column = mapping.get(field)
+                source = (f"ต้นทุนทดสอบคงที่ {column.get('fixed_thb', 'ไม่ถูกต้อง')} บาทต่อหน่วย" if isinstance(column, dict)
+                    else table['headers'][column] if column is not None else 'ยังไม่เลือก')
+                text.append(f'{label} ← {source}')
+            if isinstance(mapping.get('cost'), dict):
+                summary['cost_override'] = mapping['cost']
             text += [f"ทั้งหมด {summary['rows_seen']} แถว · ผ่าน {summary['rows_valid']} · ไม่ผ่าน {summary['rows_invalid']}",
                      *[f"{s['sheet']}:{s['row']} | {compact(s['sku'], 80)} | ทุน {s['cost']} | สต็อก {s['stock']}" for s in summary["sample"]],
                      *summary["errors"]]
@@ -264,6 +273,8 @@ class TelegramSupplierImports:
             if not supplier.is_active:
                 text.append("Supplier นี้จะเปิดใช้งานเมื่อยืนยันนำเข้า")
             buttons = [[(f"แก้ {label}", f"i:{upload_id}:m:{i}:{revision}")] for i, label in enumerate(LABELS)]
+            if mapping.get('cost') is None:
+                buttons.insert(0, [('ใช้ต้นทุนทดสอบ 1,000 บาททุกรายการ', f'i:{upload_id}:v:{revision}')])
             if len(row.tables_json) > 1:
                 buttons += [[("ใช้ชีต: " + compact(", ".join(s["name"] for s in group["sheets"]), 40),
                               f"i:{upload_id}:t:{i}:{revision}")] for i, group in enumerate(row.tables_json)]
@@ -327,5 +338,7 @@ class TelegramSupplierImports:
                     f"ทั้งหมด {result.rows_seen} · ผ่าน {result.rows_valid} · ไม่ผ่าน {result.rows_invalid}\n"
                     f"แถวซ้ำ {result.rows_duplicate} · ข้อมูลขัดกัน {result.rows_conflict}\n"
                     "เก็บไฟล์ต้นฉบับและรายละเอียดการนำเข้าไว้แล้ว")
+        from app.services.mobile_links import mobile_origin
+        origin = mobile_origin(self.workflow.app_base_url)
         self._send_once("completed", row.id, text,
-            [[("ดูผลนำเข้า", self.workflow.app_base_url + f"/imports/{row.supplier_import_id}")]])
+            [[("ดูผลนำเข้า", origin + f"/imports/{row.supplier_import_id}")]] if origin else None)

@@ -87,6 +87,9 @@ def _numeric_supported(value, evidence, unit=None, key=None):
     for match in re.finditer(r'(\d+)\s*[x*]\s*(\d+)\s*(?:GB|G)(?=\b|DDR|LPDDR)', evidence, re.I):
         if number == Decimal(match[1]) * Decimal(match[2]):
             return True
+    for match in re.finditer(r'(\d+(?:\.\d+)?)\s*(?:GB|G)\s*[x*]\s*(\d+)(?!\d)', evidence, re.I):
+        if number == Decimal(match[1]) * Decimal(match[2]):
+            return True
     return False
 
 

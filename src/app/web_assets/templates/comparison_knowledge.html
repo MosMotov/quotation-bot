@@ -6,6 +6,7 @@
 ส่งผลและปุ่มครบชุดแรก: {{ response_timing.first_batch_ms if response_timing.first_batch_ms is not none else 'ยังไม่มีข้อมูล' }} ms</p>
 <p>การส่งครบชุดอาจยังมีสินค้ารอตรวจหลักฐาน จึงไม่หมายถึงค้น datasheet ครบทุกสินค้า</p>
 <p>งาน research ที่ผูกกับคำขอนี้: {{ response_timing.research.status }} · ค้าง {{ response_timing.research.pending_jobs }} · ล้มเหลว {{ response_timing.research.failed_jobs }} · ขาดข้อมูล {{ response_timing.research.missing_jobs }}<br>
+รอบเปรียบเทียบที่ขาด metrics: {{ response_timing.research.missing_snapshots }}<br>
 เวลาจนงานที่ผูกไว้สิ้นสุด: {{ response_timing.research.settled_ms if response_timing.research.settled_ms is not none else 'ยังไม่มีข้อมูล' }} ms</p>
 <p>สิ้นสุดงานหมายถึงไม่มีงานที่ผูกไว้กำลังทำ ไม่รับรองว่าได้หลักฐานครบหรือผ่านการตรวจทุกสินค้า งานที่ใช้ร่วมกันและจบก่อนรับคำขอมีเวลารอ 0 ms</p>
 </details>
@@ -20,6 +21,12 @@
 {% else %}<p>ยังไม่มีบันทึกการใช้โมเดลอ่านคำขอนี้ ไม่ได้หมายความว่าไม่มีการใช้งาน</p>{% endif %}
 </details>
 {% if search_metrics %}
+{% set second = search_metrics.get('second_pass') %}
+{% if second and second.status in ['COMPLETE', 'PARTIAL'] %}
+<p>ตรวจ supplier รอบสอง: เพิ่มสินค้า {{ second.added_products }} รุ่น · พบรุ่นที่ผ่านเพิ่ม {{ second.recovered_eligible_products|length }} รุ่น</p>
+{% if second.remaining_products %}<p>ยังไม่ได้ตรวจรอบสองอีก {{ second.remaining_products }} รุ่น เพราะถึงขีดจำกัดต่อรอบ จึงยังสรุปว่าตรวจครบไม่ได้</p>{% endif %}
+<p>รอบสองคงเงื่อนไขเดิมทั้งหมด การตรวจครบหมายถึงชุดสินค้าในฐานรอบนี้ ไม่ใช่หลักฐานครบทุกสินค้า</p>
+{% endif %}
 <table><thead><tr><th>ตัวชี้วัด</th><th>จำนวน</th></tr></thead><tbody>
 {% for key, label in [('catalogue_products', 'สินค้าใน catalogue ที่นำมาพิจารณา'), ('supplier_candidates', 'ข้อเสนอ supplier ที่ประเมิน'), ('supplier_count', 'supplier ที่พบ'), ('eligible_candidates', 'ข้อเสนอที่ผ่าน'), ('evidence_gap_candidates', 'ข้อเสนอที่รอหลักฐานและยังไม่พบสเปกที่ขัดเงื่อนไข'), ('unmapped_candidates', 'ข้อเสนอที่ยังไม่จับคู่รุ่น'), ('identity_review_candidates', 'ข้อเสนอที่ต้องตรวจรุ่น'), ('untracked_evidence_gap_candidates', 'ข้อเสนอที่ขาดหลักฐานแต่ยังไม่มีงานค้นหรืองานตรวจรุ่น')] %}
 <tr><td>{{ label }}</td><td>{{ search_metrics[key] }}</td></tr>{% endfor %}

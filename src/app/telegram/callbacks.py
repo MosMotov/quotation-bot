@@ -17,7 +17,10 @@ _ACTIONS = {
     ("c", "x"): ("comparison", "unselect"),
     ("b", "u"): ("combined_quote", "use"),
     ("n", "u"): ("enquiry_quote", "use"),
+    ("n", "m"): ("manual_quote", "open"),
+    ("n", "s"): ("enquiry_requirements", "show"),
     ("w", "r"): ("web_offer", "review"),
+    ("w", "a"): ("web_offer", "add"),
     ("w", "u"): ("web_offer", "use"),
     ("w", "x"): ("web_offer", "unselect"),
     ("q", "a"): ("quote_version", "approve"),
@@ -27,17 +30,18 @@ _ACTIONS = {
 
 def parse_callback(payload: str) -> CallbackAction:
     parts = payload.split(":")
-    if parts[0] == "o":
+    if parts[0] in {"o", "v"}:
         try:
             comparison_id, offset = map(int, parts[1:])
-            if comparison_id <= 0 or offset <= 0 or offset % 5:
+            if comparison_id <= 0 or offset < 0 or offset % 5:
                 raise ValueError()
         except ValueError:
             raise ValueError("invalid product page callback") from None
-        return CallbackAction("product_options", comparison_id, "page", (offset,))
+        return CallbackAction("product_options" if parts[0] == "o" else "web_options", comparison_id, "page", (offset,))
     if parts[0] == "i":
         actions = {"s": ("supplier", 1), "n": ("new_supplier", 0), "x": ("cancel", 0),
-                   "c": ("confirm", 1), "t": ("table", 2), "m": ("mapping", 2), "h": ("column", 3)}
+                   "c": ("confirm", 1), "t": ("table", 2), "m": ("mapping", 2), "h": ("column", 3),
+                   "v": ("test_cost", 1)}
         try:
             action, count = actions[parts[2]]
             upload_id, *arguments = [int(parts[1]), *map(int, parts[3:])]

@@ -60,6 +60,21 @@ def test_search_pagination_and_html_are_safe(postgres_session_factory, tmp_path)
     assert client.get("/knowledge/sections/99999999").status_code == 404
 
 
+def test_model_identity_and_spec_on_separate_pages_beat_similar_sku(postgres_session_factory, tmp_path):
+    from app.domain.schemas import RequirementSet
+    from app.services.knowledge_retrieval import ranked_supplier_sections
+    factory = postgres_session_factory
+    service = ProductKnowledgeService(factory, FixedTrialClock(), tmp_path)
+    wanted = store(service, "correct", ["รุ่นP-300/TH", "Recommended monthly print volume 3000 pages/month"])
+    store(service, "other", ["P-300/TH-XL printer recommended monthly print volume 6000 pages/month"])
+    with factory() as session:
+        requirement = RequirementSet(request_type="EXACT_SKU", exact_sku="P-300/TH", quantity=2,
+            extra_constraints={"monthly_print_volume": 3000})
+        page = ranked_supplier_sections(session, requirement, 0, limit=1)[0]
+        assert page["document_version_id"] == wanted and len(page["section_ids"]) == 2
+        assert "P-300/TH" in page["text"] and "3000 pages/month" in page["text"]
+
+
 def test_migration_backfills_without_rewriting_sources_and_refreshes_index(postgres_session_factory, tmp_path):
     factory = postgres_session_factory
     service = ProductKnowledgeService(factory, FixedTrialClock(), tmp_path)

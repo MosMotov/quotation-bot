@@ -10,6 +10,25 @@ from app.services.quotations import QuotationService
 from tests.integration.test_quotations import _selected_comparison
 
 
+def test_history_distinguishes_web_results_from_supplier_no_offer(postgres_session_factory):
+    from app.persistence.models import EnquiryRequirement
+    from tests.integration.test_web_quotations import mixed, offer
+    factory = postgres_session_factory
+    result = mixed(factory)[2]
+    with factory.begin() as session:
+        row = session.scalar(select(EnquiryRequirement).where(EnquiryRequirement.enquiry_item_id == result.enquiry_item_id))
+        row.raw_extraction_json = {**row.raw_extraction_json, 'supplier_search': {'status': 'FOUND', 'offers': [offer()]}}
+        enquiry = session.get(Enquiry, result.enquiry_id)
+        enquiry.status = 'NO_VALID_OFFER'
+        public_id = enquiry.history_id
+    client = TestClient(create_app(factory, FixedTrialClock()))
+    assert 'พบแหล่งสินค้าจากเว็บ 1 รายการ' in client.get('/history').text
+    assert 'ยังไม่มีข้อเสนอ supplier ที่ผ่าน' in client.get('/history').text
+    assert 'พบแหล่งสินค้าจากเว็บ 1 รายการ' in client.get('/history/'+public_id).text
+    with factory() as session:
+        assert session.get(Enquiry, result.enquiry_id).status == 'NO_VALID_OFFER'
+
+
 def prepare(factory):
     service = QuotationService(factory, FixedTrialClock())
     first = service.confirm_offer(_selected_comparison(factory))

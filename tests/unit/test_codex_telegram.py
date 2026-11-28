@@ -106,7 +106,7 @@ def test_image_only_enquiry_stages_image_with_private_manifest(monkeypatch, tmp_
     assert "private-customer-name" not in kwargs["input"]
     payload = json.loads(kwargs["input"].split("UNTRUSTED TELEGRAM DATA:\n")[1])
     assert payload["images"] == [{"image_index": 1, "role": "current"}]
-    assert result["ai_contract"]["parser_version"] == "3"
+    assert result["ai_contract"]["parser_version"] == "6"
 
 
 @pytest.mark.parametrize("damage", ["missing_hash", "wrong_hash", "missing_file", "corrupt"])

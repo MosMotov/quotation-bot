@@ -16,7 +16,7 @@ from app.domain.quotations import (
     QuoteSupplierAllocation,
     content_hash,
 )
-from app.domain.schemas import QuoteVersionResult, RequirementSet
+from app.domain.schemas import PriceCalculation, QuoteVersionResult, RequirementSet
 from app.importers.normalization import normalize_sku
 from app.persistence.models import (
     Approval,
@@ -39,6 +39,7 @@ from app.persistence.models import (
 from app.services.decisions import EnquiryDecisionService
 from app.config import get_settings
 from app.domain.peak import tax_totals
+from app.services.manual_quotation import active_manual_items, manual_sku
 
 
 class QuotationService:
@@ -60,7 +61,7 @@ class QuotationService:
     def confirm_offers(self, comparison_ids, *, combined=True, web_offer_ids=(), enquiry_id=None, expected_candidates=None):
         ids = list(dict.fromkeys(comparison_ids))
         web_ids = list(dict.fromkeys(web_offer_ids))
-        if not ids and not web_ids:
+        if not ids and not web_ids and (not combined or enquiry_id is None):
             raise ValueError("Select at least one item")
         if web_ids and not combined:
             raise ValueError("Web offers use the combined quotation workflow")
@@ -75,18 +76,31 @@ class QuotationService:
                 raise ValueError("Web offer not found")
             web_items = [session.get(EnquiryItem, row.enquiry_item_id) for row in web_offers]
             all_items = items + web_items
-            if any(item is None for item in all_items) or len({item.enquiry_id for item in all_items}) != 1:
+            if any(item is None for item in all_items) or len({item.enquiry_id for item in all_items}) > 1:
                 raise ValueError("All items must belong to the same enquiry")
             if len({item.id for item in all_items}) != len(all_items):
                 raise ValueError("Only one offer per enquiry item can be selected")
-            enquiry = session.scalar(select(Enquiry).where(Enquiry.id == all_items[0].enquiry_id).with_for_update())
+            owner_id = all_items[0].enquiry_id if all_items else enquiry_id
+            enquiry = session.get(Enquiry, owner_id, with_for_update=True)
+            if enquiry is None or enquiry.status in {"CANCELLED", "REJECTED"}:
+                raise ValueError("Enquiry is closed")
             if enquiry_id is not None and enquiry.id != enquiry_id:
                 raise ValueError("Selected items do not belong to this enquiry")
             for row in web_offers + web_items:
                 session.refresh(row)
+            manual_items = active_manual_items(session, enquiry.id)
+            combined_quote = session.scalar(select(Quotation).where(
+                Quotation.enquiry_id == enquiry.id, Quotation.quote_number.like("%-C"))
+                .order_by(Quotation.id.desc()).limit(1))
+            combined = combined or bool(manual_items) or combined_quote is not None
+            replaced = {row.enquiry_item_id for row in manual_items if row.enquiry_item_id}
+            ids = [row.id for row, item in zip(comparisons, items) if item.id not in replaced]
+            web_ids = [row.id for row, item in zip(web_offers, web_items) if item.id not in replaced]
             prepared = []
             quantities = {}
             for comparison, item in sorted(zip(comparisons, items), key=lambda pair: pair[1].line_no):
+                if item.id in replaced:
+                    continue
                 session.refresh(comparison)
                 if comparison.id in (expected_candidates or {}) and comparison.selected_candidate_id != expected_candidates[comparison.id]:
                     raise ValueError("Product selection changed; choose the product again")
@@ -123,11 +137,13 @@ class QuotationService:
                 prepared.append(dict(comparison=comparison, item=item, product=product,
                                      allocations=allocations, cost=cost, price=price,
                                      supplier_id=supplier_id, sku=plan.selected.sku_normalized,
-                                     description=self._description(product), web_offer=None))
+                                     description=self._description(product), web_offer=None, quantity=item.quantity))
             from app.services.web_offers import WebOfferService
             from app.domain.web_offer_evidence import digest as evidence_digest
             web_quantities = {}
             for offer, item in zip(web_offers, web_items):
+                if item.id in replaced:
+                    continue
                 WebOfferService.validate(session, offer, item, now)
                 price = self.pricing.calculate(offer.unit_cost_thb, item.quantity)
                 requirements = self._requirements(session, item)
@@ -138,7 +154,7 @@ class QuotationService:
                 prepared.append(dict(comparison=None, item=item, product=None, allocations=[],
                     cost=offer.unit_cost_thb, price=price, supplier_id=None,
                     sku="WEB-" + evidence_digest({"url": offer.url})[:16].upper(),
-                    description=offer.product, web_offer=offer))
+                    description=offer.product, web_offer=offer, quantity=item.quantity))
             for entries in web_quantities.values():
                 total_quantity = sum(quantity for _, quantity in entries)
                 counts = [offer.evidence_json.get("stock_count") for offer, _ in entries]
@@ -146,7 +162,22 @@ class QuotationService:
                     raise ValueError("Combined quantity exceeds available web stock")
                 if len(entries) > 1 and any(count is None for count in counts):
                     raise ValueError("Confirm total stock for repeated web products with a displayed stock count")
-            prepared.sort(key=lambda row: row['item'].line_no)
+            for manual in manual_items:
+                item = session.get(EnquiryItem, manual.enquiry_item_id) if manual.enquiry_item_id else None
+                if item and item.quantity != manual.quantity:
+                    raise ValueError("จำนวนในคำขอเปลี่ยน กรุณาแก้รายการที่เพิ่มเอง")
+                total = manual.unit_selling_price * manual.quantity
+                if item:
+                    budget = self._requirements(session, item).budget
+                    if budget is not None and tax_totals(total, self.tax_status, self.vat_type)[1] > budget:
+                        raise ValueError("Quotation including VAT exceeds customer budget")
+                prepared.append(dict(comparison=None, item=item, product=None, allocations=[],
+                    cost=Decimal("0.00"), price=PriceCalculation(unit_selling_price=manual.unit_selling_price, line_total=total),
+                    supplier_id=None, sku=manual_sku(manual), description=manual.description,
+                    web_offer=None, manual=manual, quantity=manual.quantity))
+            if not prepared:
+                raise ValueError("Select at least one item")
+            prepared.sort(key=lambda row: (row['item'] is None, row['item'].line_no if row['item'] else 0))
             # Individually valid lines can still exceed stock when they share one observation.
             for observation_id, quantity in quantities.items():
                 observation = session.get(SupplierObservation, observation_id)
@@ -154,12 +185,27 @@ class QuotationService:
                     raise ValueError("Combined quantity exceeds available stock; refresh the enquiry summary")
             digest = content_hash(QuoteContent(tax_status=self.tax_status, vat_type=self.vat_type,
                 lines=[QuoteLineContent(sku=row['sku'], supplier_id=row['supplier_id'],
-                    quantity=row['item'].quantity, unit_selling_price=row['price'].unit_selling_price,
+                    quantity=row['quantity'], unit_selling_price=row['price'].unit_selling_price,
                     allocations=row['allocations'],
-                    web_evidence_hash=row['web_offer'].evidence_hash if row['web_offer'] else None) for row in prepared]))
+                    web_evidence_hash=row['web_offer'].evidence_hash if row['web_offer'] else None,
+                    manual_content_hash=evidence_digest({"id": row['manual'].id, "description": row['description'],
+                        "enquiry_item_id": row['manual'].enquiry_item_id}) if row.get('manual') else None)
+                    for row in prepared]))
             if combined:
                 quote_number = f"QT-{now.year}-{enquiry.id:06d}-C"
-                quote = session.scalar(select(Quotation).where(Quotation.quote_number == quote_number))
+                quote = combined_quote
+                if quote is None:
+                    existing = session.scalars(select(Quotation).where(Quotation.enquiry_id == enquiry.id)).all()
+                    current_ids = [row.current_version_id for row in existing if row.current_version_id]
+                    had_manual = session.scalar(select(QuotationLine.id).where(
+                        QuotationLine.quotation_version_id.in_(current_ids),
+                        QuotationLine.manual_item_id.is_not(None)).limit(1)) if current_ids else None
+                    original_count = session.scalar(select(func.count()).select_from(EnquiryItem)
+                        .where(EnquiryItem.enquiry_id == enquiry.id)) if existing else 0
+                    if len(existing) == 1 and (manual_items or had_manual or original_count == 1):
+                        quote = existing[0]
+                    elif existing and manual_items:
+                        raise ValueError("คำขอนี้มีใบเสนอราคาหลายใบ กรุณาตรวจใบที่ต้องการแก้")
             else:
                 item = prepared[0]['item']
                 quote = session.scalar(select(Quotation).join(QuotationVersion,
@@ -193,7 +239,9 @@ class QuotationService:
                 previous.superseded_at = now
             total = sum((row['price'].line_total for row in prepared), Decimal('0'))
             vat_amount, grand_total = tax_totals(total, self.tax_status, self.vat_type)
-            quantity = sum(row['item'].quantity for row in prepared)
+            quantity = sum(row['quantity'] for row in prepared)
+            if total >= Decimal("10000000000000000") or grand_total >= Decimal("10000000000000000") or quantity >= 2**31:
+                raise ValueError("ยอดรวมหรือจำนวนสูงเกินขนาดที่ระบบรองรับ")
             first = prepared[0]
             multiple = len(prepared) > 1
             version = QuotationVersion(
@@ -203,7 +251,7 @@ class QuotationService:
                 customer_name=enquiry.customer_name, currency='THB',
                 selected_supplier_id=None if multiple else first['supplier_id'],
                 selected_sku='MULTIPLE' if multiple else first['sku'], quantity=quantity,
-                unit_supplier_cost_internal=(sum(row['cost'] * row['item'].quantity for row in prepared) / quantity).quantize(Decimal('0.01')),
+                unit_supplier_cost_internal=(sum(row['cost'] * row['quantity'] for row in prepared) / quantity).quantize(Decimal('0.01')),
                 unit_selling_price=(total / quantity).quantize(Decimal('0.01')),
                 line_total=total, content_hash=digest, tax_status=self.tax_status, vat_type=self.vat_type,
                 vat_amount=vat_amount, grand_total=grand_total, created_at=now)
@@ -212,11 +260,12 @@ class QuotationService:
             for line_no, row in enumerate(prepared, 1):
                 allocations = row['allocations']
                 line = QuotationLine(quotation_version_id=version.id, line_no=line_no,
-                    enquiry_item_id=row['item'].id,
+                    enquiry_item_id=row['item'].id if row['item'] else None,
+                    manual_item_id=row['manual'].id if row.get('manual') else None,
                     catalogue_product_id=row['product'].id if row['product'] else None,
                     web_offer_id=row['web_offer'].id if row['web_offer'] else None,
                     supplier_observation_id=allocations[0].supplier_observation_id if len(allocations) == 1 else None,
-                    sku=row['sku'], description=row['description'], quantity=row['item'].quantity,
+                    sku=row['sku'], description=row['description'], quantity=row['quantity'],
                     unit_supplier_cost_internal=row['cost'], unit_selling_price=row['price'].unit_selling_price,
                     line_total=row['price'].line_total)
                 session.add(line)
@@ -339,6 +388,10 @@ class QuotationService:
         comment: str | None = None,
     ) -> Approval:
         with self.factory.begin() as session:
+            enquiry_id = session.scalar(select(Quotation.enquiry_id).join(QuotationVersion,
+                QuotationVersion.quotation_id == Quotation.id).where(QuotationVersion.id == version_id))
+            if enquiry_id is not None:
+                session.get(Enquiry, enquiry_id, with_for_update=True)
             version = session.get(QuotationVersion, version_id, with_for_update=True)
             if version is None or version.content_hash != expected_hash:
                 raise ValueError("content hash does not match quotation version")
@@ -418,6 +471,8 @@ class QuotationService:
                 raise ValueError("quotation version is not current")
             if session.scalar(select(func.count()).select_from(QuotationLine).where(QuotationLine.quotation_version_id == version_id)) > 1:
                 raise ValueError("A multi-item quotation cannot use the single-item revision form")
+            if line.manual_item_id is not None:
+                raise ValueError("แก้รายการที่เพิ่มเองจากฟอร์มใน Telegram แล้วสร้าง Preview ใหม่")
             if line.web_offer_id is not None:
                 raise ValueError("Refresh and confirm web offers through the enquiry page before recreating the quotation")
             new_sku = normalize_sku(sku) if sku is not None else old.selected_sku

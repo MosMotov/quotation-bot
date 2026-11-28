@@ -117,3 +117,101 @@ def test_combined_document_can_include_more_than_five_lines(postgres_session_fac
     assert sheet["A20"].value == "ITEM TOTAL (THB)"
     assert sheet["A23"].value == "GRAND TOTAL (THB)"
     assert sheet["A18"].value == 6
+
+
+def test_telegram_manual_form_completes_and_expands_one_quotation(postgres_session_factory, tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit
+    from fastapi.testclient import TestClient
+    from app.config import get_settings
+    from app.main import create_app
+    from app.persistence.models import Job
+    from app.services.jobs import DurableJobQueue
+    from app.services.manual_quotation import active_manual_items
+    from app.telegram.callbacks import parse_callback
+
+    factory, clock = postgres_session_factory, FixedTrialClock()
+    results = batch(factory)
+    enquiry_id = results[0].enquiry_id
+    settings = get_settings().model_copy(update={"telegram_bot_token": "fake-manual-form-test"})
+    monkeypatch.setattr("app.config.get_settings", lambda: settings)
+    monkeypatch.setattr("app.web.get_settings", lambda: settings)
+    gateway = FakeTelegramGateway()
+    workflow = _service(factory, gateway, tmp_path)
+    workflow._select_for_combined_quote(results[0].comparison_id)
+    service = QuotationService(factory, clock, job_queue=DurableJobQueue(factory, clock))
+    original = service.confirm_offers([results[0].comparison_id])
+    workflow._send_quote(original)
+    assert "1/2" in gateway.photos[-1][2]
+    assert all(not data.startswith("q:") for row in gateway.photos[-1][3] for _, data in row)
+    with pytest.raises(ValueError, match="ยังขาดรายการ"):
+        service.approve(original.version_id, original.content_hash, "operator")
+
+    token = workflow._actor.set(1)
+    try:
+        workflow._dispatch(parse_callback(f"n:{enquiry_id}:m"))
+    finally:
+        workflow._actor.reset(token)
+    url = urlsplit(gateway.messages[-1][2][0][0][1])
+    client = TestClient(create_app(factory, clock))
+    form_path = url.path + "?" + url.query
+    assert client.get(form_path).status_code == 200
+    auth = {key:values[0] for key,values in parse_qs(url.query).items()}
+    assert client.post(url.path, data={**auth, "signature": "bad"}).status_code == 403
+    form = {**auth, "description": "ค่าติดตั้ง", "quantity": "1", "unit_selling_price": "400.50",
+        "enquiry_item_id": "", "submission_key": "a" * 32}
+    for _ in range(2):
+        assert client.post(url.path, data=form, follow_redirects=False).status_code == 303
+    with factory() as session:
+        extra, = active_manual_items(session, enquiry_id)
+        assert extra.enquiry_item_id is None and extra.description == "ค่าติดตั้ง"
+    missing = {**form, "description": "สินค้าบรรทัดสอง", "quantity": "2", "unit_selling_price": "123.45",
+        "enquiry_item_id": results[1].enquiry_item_id, "submission_key": "b" * 32}
+    assert client.post(url.path, data=missing, follow_redirects=False).status_code == 303
+
+    workflow._use_enquiry_quote(enquiry_id)
+    with factory() as session:
+        quote = session.get(Quotation, original.quotation_id)
+        version = session.get(QuotationVersion, quote.current_version_id)
+        assert version.version_no == 2
+        assert session.scalar(select(func.count()).select_from(Job).where(Job.job_type == "CALL_QUOTE_PROVIDER")) == 0
+    assert "2/2" in gateway.photos[-1][2] and "เพิ่มนอกคำขอ 1" in gateway.photos[-1][2]
+    assert client.post(url.path, data={**form, "item_id": extra.id, "unit_selling_price": "500"}, follow_redirects=False).status_code == 303
+    with pytest.raises(ValueError, match="Preview ใหม่"):
+        service.approve(version.id, version.content_hash, "operator")
+
+    completed = service.confirm_offers([results[0].comparison_id], enquiry_id=enquiry_id)
+    assert completed.quotation_id == original.quotation_id and completed.version_no == 3
+    service.approve(completed.version_id, completed.content_hash, "operator")
+    service.approve(completed.version_id, completed.content_hash, "operator")
+    with factory.begin() as session:
+        jobs = session.scalars(select(Job).where(Job.job_type == "CALL_QUOTE_PROVIDER")).all()
+        assert len(jobs) == 1 and jobs[0].entity_id == completed.version_id
+        version = session.get(QuotationVersion, completed.version_id)
+        lines = session.scalars(select(QuotationLine).where(QuotationLine.quotation_version_id == version.id)
+            .order_by(QuotationLine.line_no)).all()
+        assert [line.quantity for line in lines] == [1, 2, 1]
+        assert [line.unit_selling_price for line in lines[1:]] == [Decimal("123.45"), Decimal("500")]
+        payload = PeakPayloadBuilder(Settings(_env_file=None)).build(
+            session, version, session.get(Enquiry, enquiry_id), lines, "manual-test")
+        products = payload["peakQuotations"]["quotations"][0]["products"]
+        assert len(products) == 3 and products[-1]["description"] == "ค่าติดตั้ง" and "productId" not in products[-1]
+    assert client.post(url.path, data=form, follow_redirects=False).status_code == 409
+
+
+def test_manual_item_can_be_added_in_telegram_without_a_web_link(postgres_session_factory, tmp_path):
+    from app.services.manual_quotation import active_manual_items
+
+    factory = postgres_session_factory
+    original, = batch(factory, quantities=(1,))
+    gateway = FakeTelegramGateway()
+    workflow = _service(factory, gateway, tmp_path)
+    message = {"message_id": 12, "from": {"id": workflow.allowed_user_id}, "chat": {"id": workflow.allowed_chat_id},
+               "text": f"/manual {original.enquiry_id}\nกระเป๋าโน้ตบุ๊ก\n2\n350.00"}
+    workflow.handle_update({"update_id": 22, "message": message})
+    workflow.handle_update({"update_id": 22, "message": message})
+    with factory() as session:
+        row, = active_manual_items(session, original.enquiry_id)
+        assert row.enquiry_item_id is None and row.quantity == 2 and row.unit_selling_price == Decimal("350")
+    workflow._use_enquiry_quote(original.enquiry_id)
+    assert "1/1" in gateway.photos[-1][2]
+    assert "เพิ่มนอกคำขอ 1" in gateway.photos[-1][2]

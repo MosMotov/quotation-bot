@@ -48,8 +48,23 @@ def test_build_worker_registers_external_provider_handlers() -> None:
         "DISCOVER_PRODUCT_DOCUMENTS",
         "ANALYSE_PRODUCT_DOCUMENT",
         "REEVALUATE_ENQUIRY",
+        "ENRICH_SUPPLIER_CATALOGUE",
     }
     assert worker.queue.lease_seconds == 120
+
+
+def test_worker_lanes_claim_disjoint_job_types():
+    settings = Settings(_env_file=None, database_url="postgresql+psycopg://unused/test")
+    interactive = build_worker(settings, lane="interactive")
+    background = build_worker(settings, lane="background")
+    catalogue = build_worker(settings, lane='catalogue')
+    assert set(background.queue.job_types) == {"DISCOVER_PRODUCT_DOCUMENTS", "ANALYSE_PRODUCT_DOCUMENT",
+        "REEVALUATE_ENQUIRY"}
+    assert set(catalogue.queue.job_types) == {'ENRICH_SUPPLIER_CATALOGUE'}
+    assert not set(interactive.queue.job_types) & set(catalogue.queue.job_types)
+    assert not set(interactive.queue.job_types) & set(background.queue.job_types)
+    assert "CALL_QUOTE_PROVIDER" in interactive.queue.job_types
+    assert background.monitor.service == "research-worker"
 
 
 def test_configured_job_worker_can_process_enquiries():
@@ -61,12 +76,14 @@ def test_configured_job_worker_can_process_enquiries():
         telegram_allowed_chat_id=202,
     )
     worker = build_worker(settings)
-    assert "PROCESS_ENQUIRY" in worker.handlers
+    assert "PROCESS_ENQUIRY" not in worker.handlers
+    assert "CLASSIFY_EMAIL" not in worker.handlers
+    assert "PROCESS_ENQUIRY" not in worker.queue.job_types
     assert "PROCESS_TELEGRAM_TEXT" in worker.handlers
     assert "NOTIFY_QUOTE_CREATED" in worker.handlers
     external = worker.handlers["CALL_QUOTE_PROVIDER"].__self__
     assert external.notification_queue is worker.queue
-    workflow = worker.handlers["PROCESS_ENQUIRY"].workflow
+    workflow = worker.handlers["PROCESS_TELEGRAM_TEXT"].service.workflow
     from app.services.google_supplier_search import GoogleSupplierSearch
     assert isinstance(workflow.supplier_search, GoogleSupplierSearch)
     assert workflow.supplier_search.analyser.model == settings.codex_web_product_model

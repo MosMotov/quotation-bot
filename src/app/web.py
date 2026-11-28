@@ -2,12 +2,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from decimal import Decimal
 from typing import Annotated
 from urllib.error import URLError
 from urllib.request import urlopen
+from urllib.parse import quote as urlquote, urlencode
+from typing import Literal
+import httpx
+from uuid import uuid4
+from zipfile import BadZipFile
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
@@ -47,7 +53,8 @@ from app.persistence.models import (
 )
 from app.services.quotations import QuotationService
 from app.services.jobs import DurableJobQueue
-from app.services.web_imports import WebImportService
+from app.services.web_imports import MAX_UPLOAD_BYTES, WebImportService
+from app.services.manual_quotation import ManualItemInput, active_manual_items, change_manual_item, draft_readiness, verify_manual_form
 
 WEB_ROOT = Path(__file__).parent / "web_assets"
 templates = Jinja2Templates(directory=WEB_ROOT / "templates")
@@ -121,14 +128,6 @@ def install_web(
                 select(SupplierImport).order_by(SupplierImport.id.desc()).limit(5)
             ).all()
             jobs_summary = job_counts(session)
-            gmail_activity = (
-                session.scalar(
-                    select(func.count())
-                    .select_from(Email)
-                    .where(Email.provider == "GMAIL")
-                )
-                or 0
-            )
             telegram_activity = (
                 session.scalar(
                     select(func.count())
@@ -162,7 +161,6 @@ def install_web(
                 "latest": latest,
                 "mock_status": mock_status if provider_mode == "PEAK_MOCK" else "Real PEAK configured",
                 "provider_mode": provider_mode,
-                "gmail_activity": gmail_activity,
                 "telegram_activity": telegram_activity,
                 "worker_health": worker_health(factory_provider(), clock.now()),
             },
@@ -218,9 +216,9 @@ def install_web(
             supplier_code = supplier.code
         try:
             preview = imports().preview_supplier(
-                supplier_code, file.filename or "", await file.read()
+                supplier_code, file.filename or "", await file.read(MAX_UPLOAD_BYTES + 1)
             )
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, BadZipFile) as exc:
             return templates.TemplateResponse(
                 request=request,
                 name="error.html",
@@ -316,8 +314,8 @@ def install_web(
     @app.post("/catalogue/import")
     async def catalogue_import(file: Annotated[UploadFile, File()]):
         try:
-            result = imports().import_catalogue(file.filename or "", await file.read())
-        except ValueError as exc:
+            result = imports().import_catalogue(file.filename or "", await file.read(MAX_UPLOAD_BYTES + 1))
+        except (ValueError, BadZipFile) as exc:
             raise HTTPException(400, str(exc)) from exc
         return RedirectResponse(
             f"/catalogue?import_id={result.import_id}", status_code=303
@@ -374,7 +372,25 @@ def install_web(
             raise HTTPException(404, "enquiry history not found")
         return templates.TemplateResponse(request=request, name="history_detail.html", context={
             "title": context["record"].history_id, **context,
-            "mock_quotation_url": quotation_provider_url().rstrip("/") if quotation_provider_url else None})
+            "show_mock_documents": quotation_provider_mode and quotation_provider_mode() == "PEAK_MOCK"})
+
+    @app.get("/mock-documents/{document_id}/{kind}")
+    def mock_document(document_id: int, kind: Literal["view", "document"]):
+        if not quotation_provider_mode or quotation_provider_mode() != "PEAK_MOCK" or not quotation_provider_url:
+            raise HTTPException(404)
+        with factory_provider()() as session:
+            document = session.get(ExternalDocument, document_id)
+            if not document or document.provider != "PEAK_MOCK" or not document.external_id or document.external_id in {".", ".."}:
+                raise HTTPException(404)
+            external_id = urlquote(document.external_id, safe="")
+        try:
+            result = httpx.get(f"{quotation_provider_url().rstrip('/')}/v1/quotations/{external_id}/{kind}", timeout=30)
+            if result.status_code == 404:
+                raise HTTPException(404)
+            result.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "เปิดเอกสารจำลองไม่ได้") from exc
+        return Response(result.content, media_type="text/html" if kind == "view" else "application/pdf")
 
     @app.get("/enquiries", response_class=HTMLResponse)
     def enquiries(request: Request):
@@ -399,7 +415,15 @@ def install_web(
                 select(EnquiryItem).where(EnquiryItem.enquiry_id == enquiry_id).order_by(EnquiryItem.line_no)
             ).all()
             latest = select(func.max(Comparison.id)).where(Comparison.enquiry_item_id.in_([item.id for item in items])).group_by(Comparison.enquiry_item_id)
-            comparisons = session.scalars(select(Comparison).where(Comparison.id.in_(latest), Comparison.selected_candidate_id.is_not(None))).all()
+            current = session.scalars(select(Comparison).where(Comparison.id.in_(latest))).all()
+            comparisons = [row for row in current if row.selected_candidate_id is not None]
+            from app.services.enquiry_report import supplier_leads, supplier_lead_gaps, supplier_stock_leads
+            stock_leads = supplier_stock_leads(session, [row.id for row in current])
+            unresolved = {item.id: item.line_no for item in items if item.status == "NO_VALID_OFFER"}
+            leads = [{"line": unresolved[row.enquiry_item_id], **lead, "gaps": supplier_lead_gaps(lead)}
+                     for row in sorted(current, key=lambda row: unresolved.get(row.enquiry_item_id, 0))
+                     if row.enquiry_item_id in unresolved and row.selected_candidate_id is None
+                     for lead in supplier_leads(session, row.id)]
             offers = session.scalars(select(WebSupplierOffer).where(
                 WebSupplierOffer.enquiry_item_id.in_([item.id for item in items]), WebSupplierOffer.is_current.is_(True))
                 .order_by(WebSupplierOffer.id)).all()
@@ -408,7 +432,7 @@ def install_web(
             for requirement in session.scalars(select(EnquiryRequirement).where(
                     EnquiryRequirement.enquiry_item_id.in_([item.id for item in items]))):
                 search = (requirement.raw_extraction_json or {}).get("supplier_search", {})
-                if search.get("discovery_source") == "google":
+                if search.get("discovery_source") in {"google", "retailer"}:
                     web_searches.append({**search, "item_id": requirement.enquiry_item_id,
                         "search_results": [hit for hit in search.get("search_results", []) if public_url(hit.get("url", ""))]})
             from app.services.web_offers import selected_comparison_ids, WebOfferService
@@ -426,7 +450,8 @@ def install_web(
             name="enquiry.html",
             context={"title": record.request_id, "record": record, "items": items,
                      "comparisons": comparisons, "offers": offers, "selected_ids": selected_ids,
-                     "offer_errors": offer_errors, "web_searches": web_searches},
+                     "offer_errors": offer_errors, "web_searches": web_searches, "supplier_leads": leads,
+                     "stock_leads": stock_leads},
         )
 
     @app.get("/web-offers/{offer_id}", response_class=HTMLResponse)
@@ -450,9 +475,87 @@ def install_web(
             raise HTTPException(409, str(exc)) from exc
         return RedirectResponse(f"/enquiries/{enquiry_id}#combined-quote", status_code=303)
 
+    def render_web_offer_review(request, offer_id, *, error=None, values=None, status_code=200):
+        with factory_provider()() as session:
+            offer = session.get(WebSupplierOffer, offer_id)
+            if offer is None:
+                raise HTTPException(404, "web offer not found")
+            item = session.get(EnquiryItem, offer.enquiry_item_id)
+            enquiry = session.get(Enquiry, item.enquiry_id)
+            from app.services.quotations import QuotationService
+            from app.services.enquiry_report import requirement_description
+            import json
+            saved = QuotationService._requirements(session, item)
+            labels = {"model": "รุ่น", "interface": "การเชื่อมต่อ", "connection": "การเชื่อมต่อ",
+                      "product_type": "ประเภทสินค้า", "included_accessories": "อุปกรณ์ที่รวม",
+                      "microsoft_teams_certified": "รับรอง Microsoft Teams"}
+            details = {}
+            for key, value in saved.extra_constraints.items():
+                if key == "included_accessories" and isinstance(value, str):
+                    try:
+                        accessories = json.loads(value)
+                        if isinstance(accessories, list):
+                            value = " + ".join(str(part) for part in accessories)
+                    except ValueError:
+                        pass
+                if key == "microsoft_teams_certified":
+                    value = {"true": "ต้องมี", "false": "ต้องไม่มี"}.get(str(value).lower(), value)
+                details[labels.get(key, key)] = value
+            requirements = requirement_description(saved.model_copy(update={"extra_constraints": details}))
+        return templates.TemplateResponse(request=request, name="web_offer_review.html", status_code=status_code,
+            context={"title": "ตรวจข้อมูลและเพิ่มใบเสนอราคา", "offer": offer, "item": item,
+                     "enquiry": enquiry, "requirements": requirements, "error": error, "values": values or {}})
+
+    def render_web_offer_add(request, offer_id, error=None, status_code=200):
+        with factory_provider()() as session:
+            offer = session.get(WebSupplierOffer, offer_id)
+            item = session.get(EnquiryItem, offer.enquiry_item_id) if offer else None
+            if item is None:
+                raise HTTPException(404, "Web offer not found")
+        return templates.TemplateResponse(request=request, name="web_offer_add.html", status_code=status_code,
+            context={"title": "เพิ่มเข้าใบเสนอราคา", "offer": offer, "item": item, "error": error})
+
+    @app.get("/web-offers/{offer_id}/add", response_class=HTMLResponse)
+    def web_offer_add(request: Request, offer_id: int):
+        return render_web_offer_add(request, offer_id)
+
+    @app.post("/web-offers/{offer_id}/add", response_class=HTMLResponse)
+    def save_web_offer_add(request: Request, offer_id: int, unit_cost_thb: Decimal = Form(...),
+                           evidence_hash: str = Form(...), quantity: int = Form(...)):
+        from app.services.web_offers import WebOfferService
+        try:
+            selected_id = WebOfferService(factory_provider(), clock).add_to_quote(offer_id, actor="local-user",
+                unit_cost_thb=unit_cost_thb, evidence_hash=evidence_hash, quantity=quantity)
+        except ValueError as exc:
+            return render_web_offer_add(request, offer_id, str(exc), 409)
+        with factory_provider()() as session:
+            selected = session.get(WebSupplierOffer, selected_id)
+            item = session.get(EnquiryItem, selected.enquiry_item_id)
+            enquiry_id = item.enquiry_id
+        return RedirectResponse(f"/enquiries/{enquiry_id}#combined-quote", status_code=303)
+
+    @app.get("/web-offers/{offer_id}/review", response_class=HTMLResponse)
+    def review_web_offer(request: Request, offer_id: int):
+        return RedirectResponse(f"/web-offers/{offer_id}/add", status_code=303)
+
+    @app.post("/web-offers/{offer_id}/review", response_class=HTMLResponse)
+    def save_web_offer_review(request: Request, offer_id: int, evidence_hash: str = Form(...),
+                              quantity: int = Form(...), unit_cost_thb: Decimal = Form(...),
+                              available_quantity: int = Form(...), actor: str = Form(...), note: str = Form(...),
+                              acknowledged: bool = Form(False), specifications_confirmed: bool = Form(False)):
+        from app.services.web_offers import WebOfferService
+        try:
+            enquiry_id = WebOfferService(factory_provider(), clock).review_and_select(offer_id, evidence_hash, quantity,
+                unit_cost_thb=unit_cost_thb, available_quantity=available_quantity, acknowledged=acknowledged,
+                specifications_confirmed=specifications_confirmed, actor=actor, note=note)
+        except ValueError as exc:
+            return render_web_offer_review(request, offer_id, error=str(exc), status_code=409,
+                values={"unit_cost_thb": unit_cost_thb, "available_quantity": available_quantity,
+                        "actor": actor, "note": note})
+        return RedirectResponse(f"/enquiries/{enquiry_id}#combined-quote", status_code=303)
+
     @app.post("/enquiry-items/{item_id}/refresh-web")
     def refresh_web_offers(item_id: int):
-        from app.services.google_supplier_search import GoogleSupplierSearch
         from app.services.web_offers import WebOfferService
         with factory_provider()() as session:
             item = session.get(EnquiryItem, item_id)
@@ -460,13 +563,75 @@ def install_web(
                 raise HTTPException(404, "enquiry item not found")
             requirements = QuotationService._requirements(session, item)
             enquiry_id = item.enquiry_id
-        search = GoogleSupplierSearch().search(requirements)
+            comparison_id = session.scalar(select(Comparison.id).where(Comparison.enquiry_item_id == item_id)
+                .order_by(Comparison.id.desc()).limit(1))
+        from app.services.sourcing_knowledge import supplier_knowledge_pages, supplier_model_matches
+        from time import monotonic
+        knowledge_started = monotonic()
+        knowledge_pages = (() if requirements.exact_sku or requirements.extra_constraints.get("model") else
+            supplier_knowledge_pages(factory_provider(), requirements, comparison_id))
+        knowledge_seconds = monotonic() - knowledge_started
+        from app.services.retailer_keyword_search import RetailerKeywordSearch
+        search = RetailerKeywordSearch(use_cache=False).search(requirements,
+            knowledge_pages=knowledge_pages,
+            supplier_lookup=lambda candidates: supplier_model_matches(factory_provider(), candidates))
+        search["timing"] = {**search.get("timing", {}), "knowledge_seconds": round(knowledge_seconds, 3)}
         if search["status"] != "FAILED":
             WebOfferService(factory_provider(), clock).replace(item_id, search["offers"])
         with factory_provider().begin() as session:
             stored = session.scalar(select(EnquiryRequirement).where(EnquiryRequirement.enquiry_item_id == item_id))
             stored.raw_extraction_json = {**stored.raw_extraction_json, "supplier_search": {**search, "searched_at": clock.now().isoformat()}}
+            from app.services.jobs import DurableJobQueue
+            from app.services.supplier_recovery import schedule_supplier_recovery
+            recovery = schedule_supplier_recovery(session, DurableJobQueue(factory_provider(), clock), item_id, search)
+            if recovery:
+                stored.raw_extraction_json = {**stored.raw_extraction_json, "supplier_search": {
+                    **stored.raw_extraction_json["supplier_search"], "supplier_recovery": recovery}}
         return RedirectResponse(f"/enquiries/{enquiry_id}#web-offers", status_code=303)
+
+    @app.get("/enquiries/{enquiry_id}/manual-items", response_class=HTMLResponse)
+    def manual_items_form(request: Request, enquiry_id: int, user_id: int, expires: int, signature: str):
+        try:
+            verify_manual_form(get_settings(), enquiry_id, user_id, expires, signature, clock.now())
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        with factory_provider()() as session:
+            record = session.get(Enquiry, enquiry_id)
+            if record is None:
+                raise HTTPException(404, "ไม่พบคำขอ")
+            originals = session.scalars(select(EnquiryItem).where(EnquiryItem.enquiry_id == enquiry_id)
+                .order_by(EnquiryItem.line_no)).all()
+            manual = active_manual_items(session, enquiry_id)
+        return templates.TemplateResponse(request=request, name="manual_quotation.html",
+            context={"title": f"เพิ่มรายการเอง · #{enquiry_id}", "record": record, "originals": originals,
+                     "manual_items": manual, "submission_key": uuid4().hex,
+                     "link_fields": {"user_id": user_id, "expires": expires, "signature": signature}},
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+    @app.post("/enquiries/{enquiry_id}/manual-items")
+    def save_manual_item(enquiry_id: int, user_id: Annotated[int, Form()], expires: Annotated[int, Form()],
+                         signature: Annotated[str, Form()], action: Annotated[str, Form()] = "save",
+                         item_id: Annotated[int | None, Form()] = None, enquiry_item_id: Annotated[int | None, Form()] = None,
+                         description: Annotated[str, Form()] = "", quantity: Annotated[int | None, Form()] = None,
+                         unit_selling_price: Annotated[Decimal | None, Form()] = None,
+                         sku: Annotated[str, Form()] = "", note: Annotated[str, Form()] = "",
+                         submission_key: Annotated[str | None, Form(pattern=r"^[a-f0-9]{32}$")] = None):
+        try:
+            verify_manual_form(get_settings(), enquiry_id, user_id, expires, signature, clock.now())
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+        if action not in {"save", "remove"} or (action == "remove" and item_id is None):
+            raise HTTPException(400, "คำสั่งไม่ถูกต้อง")
+        try:
+            values = None if action == "remove" else ManualItemInput(description=description, quantity=quantity,
+                unit_selling_price=unit_selling_price, enquiry_item_id=enquiry_item_id, sku=sku or None, note=note or None)
+            change_manual_item(factory_provider(), clock, enquiry_id, f"telegram:{user_id}", values,
+                item_id=item_id, submission_key=submission_key)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        query = urlencode({"user_id": user_id, "expires": expires, "signature": signature})
+        return RedirectResponse(f"/enquiries/{enquiry_id}/manual-items?{query}", status_code=303,
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
 
     @app.post("/enquiries/{enquiry_id}/quotation")
     def create_combined_quote(enquiry_id: int, comparison_ids: Annotated[list[int], Form()] = [],
@@ -586,6 +751,7 @@ def install_web(
                 if version_ids
                 else []
             )
+            readiness = draft_readiness(session, quote.enquiry_id, quote.current_version_id) if quote and quote.current_version_id else {}
         if not quote:
             raise HTTPException(404, "quotation not found")
         return templates.TemplateResponse(
@@ -600,8 +766,8 @@ def install_web(
                 "attempts": attempts,
                 "documents": documents,
                 "enquiry": enquiry,
-                "mock_quotation_url": (quotation_provider_url().rstrip("/")
-                                       if quotation_provider_mode() == "PEAK_MOCK" else None),
+                "readiness": readiness,
+                "show_mock_documents": quotation_provider_mode() == "PEAK_MOCK",
             },
         )
 

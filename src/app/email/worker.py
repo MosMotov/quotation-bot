@@ -119,6 +119,8 @@ class EmailPollingWorker:
 
 def build_worker(settings: Settings | None = None) -> EmailPollingWorker:
     config = settings or get_settings()
+    if not config.email_intake_enabled:
+        raise RuntimeError("Email intake is disabled; submit requests through Telegram")
     if not all(
         (
             config.telegram_bot_token,

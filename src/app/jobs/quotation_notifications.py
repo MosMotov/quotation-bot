@@ -1,5 +1,7 @@
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlsplit
+from app.services.mobile_links import mobile_origin
+from app.services.public_web import public_url
+from app.config import get_settings
 
 import httpx
 from sqlalchemy import func, select
@@ -58,17 +60,13 @@ class QuotationCreatedNotification:
                     f"ยอดรวม: {total:,.2f} {version.currency}")
                 buttons = None
                 link = document.document_link or ""
-                try:
-                    parsed = urlsplit(link)
-                    valid_link = (parsed.scheme == "https" and parsed.hostname and not parsed.username
-                                  and not parsed.password and not any(c.isspace() for c in link))
-                except ValueError:
-                    valid_link = False
-                if valid_link:
+                if link.startswith("https://") and public_url(link):
                     buttons = [[("เปิดใบเสนอราคาใน PEAK", link)]]
                     message += "\nกดปุ่มด้านล่างเพื่อเปิดเอกสาร PEAK"
                 else:
-                    message += "\nPEAK ยังไม่มีลิงก์เอกสารที่เปิดได้ ตรวจเลขใบจากหน้า History ได้"
+                    origin = mobile_origin(get_settings().app_base_url)
+                    buttons = [[("เปิดใบเสนอราคา", origin + f"/quotations/{quote.id}")]] if origin else None
+                    message += "\nPEAK ยังไม่มีลิงก์เอกสารที่เปิดได้ ดูประวัติจาก /menu"
                 check_active()
                 message_id = self.gateway.send_message(chat_id, message, buttons)
                 now = self.clock.now()

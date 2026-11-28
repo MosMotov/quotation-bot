@@ -227,8 +227,8 @@ class QuotationDocumentService:
             line_values, start=13
         ):
             sheet.cell(offset, 1, offset - 12)
-            sheet.cell(offset, 2, sku)
-            sheet.cell(offset, 3, description)
+            sheet.cell(offset, 2, sku).data_type = "s"
+            sheet.cell(offset, 3, description).data_type = "s"
             sheet.cell(offset, 4, quantity)
             sheet.cell(offset, 5, unit_price)
             sheet.cell(offset, 6, total)

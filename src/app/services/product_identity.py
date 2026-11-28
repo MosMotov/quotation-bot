@@ -163,6 +163,12 @@ def synchronize_identities(session, now):
         SupplierImport.id == SupplierObservation.supplier_import_id)
         .where(SupplierImport.is_current.is_(True))
         .order_by(SupplierObservation.id.desc())).all()
+    source_ids = {product.raw_values_json.get('_supplier_observation_id') for product in products
+                  if product.raw_values_json.get('_supplier_observation_id')}
+    source_rows = {row.id: row for row in session.scalars(select(SupplierObservation).where(
+        SupplierObservation.id.in_(source_ids)))}
+    source_identities = {links[product.id]: source_rows.get(product.raw_values_json.get('_supplier_observation_id'))
+        for product in products if product.raw_values_json.get('_supplier_observation_id')}
     seen = set()
     mapping_changes = []
     counts = {"MATCHED": 0, "PENDING": 0, "CONFLICT": 0}
@@ -187,6 +193,9 @@ def synchronize_identities(session, now):
         if exact_matches and (identifier_matches == exact_matches or same_family) and (
                 not description_matches or exact_matches <= description_matches):
             matches = exact_matches
+        matches = {product_id for product_id in matches if product_id not in source_identities or
+            (source_identities[product_id] is not None and
+             supplier_identity_signature(source_identities[product_id]) == supplier_identity_signature(observation))}
         row.description = observation.description_raw
         row.latest_observation_id = observation.id
         row.updated_at = now

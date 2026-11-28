@@ -24,6 +24,7 @@ def setup(factory, tmp_path, plans):
     _selected_comparison(factory)
     gateway = FakeTelegramGateway()
     workflow = _service(factory, gateway, tmp_path)
+    workflow.email_intake_enabled = False
     calls = []
     def interpret(source):
         calls.append(source)
@@ -48,7 +49,7 @@ def test_pasted_email_becomes_enquiry_and_keeps_existing_quote_buttons(postgres_
     workflow.handle_update(update)
     workflow.handle_update(update)
     assert worker.run_once()
-    controls = [m for m in gateway.messages if m[2] and m[2][0][0][1].startswith("p:")]
+    controls = [m for m in gateway.messages if m[2] and m[2][0][0][1].startswith("c:")]
     assert len(controls) == 1
     with factory() as session:
         stored = session.scalar(select(TelegramTextRequest))

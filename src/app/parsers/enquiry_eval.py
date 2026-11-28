@@ -2,7 +2,7 @@ import argparse
 import hashlib
 import json
 import shutil
-from datetime import datetime, timezone
+from app.clock import utc_now
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -76,7 +76,7 @@ def run_suite(parser, manifest, *, candidate=False, repeat=1, output=None):
     matches = contract == suite["approved_contract"]
     if not matches and not candidate:
         raise ValueError("Model, effort, prompt or schema differs from the approved contract; use --candidate to evaluate an intentional change")
-    report = {"started_at": datetime.now(timezone.utc).isoformat(), "contract": contract,
+    report = {"started_at": utc_now().isoformat(), "contract": contract,
               "approved_contract": suite["approved_contract"], "baseline_match": matches,
               "suite_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest(), "results": [],
               "total_runs": len(suite["cases"]) * 2 * repeat, "complete": False, "passed": False}
@@ -97,7 +97,7 @@ def run_suite(parser, manifest, *, candidate=False, repeat=1, output=None):
                 report["complete"] = report["completed_runs"] == report["total_runs"]
                 report["passed"] = report["complete"] and all(row["passed"] for row in report["results"])
                 if report["complete"]:
-                    report["completed_at"] = datetime.now(timezone.utc).isoformat()
+                    report["completed_at"] = utc_now().isoformat()
                 if output:
                     target = Path(output)
                     target.parent.mkdir(parents=True, exist_ok=True)

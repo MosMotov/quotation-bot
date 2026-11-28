@@ -19,6 +19,21 @@ def evaluate(brand, constraints):
     return requirements, select_offer(requirements, [product], [offer], TRIAL_NOW)
 
 
+def test_quotation_metadata_preserves_model_without_becoming_a_specification():
+    request = RequirementSet(request_type='SPECIFICATION', category='Notebook', quantity=1,
+        extra_constraints={'model': 'ThinkPad E14 G7', 'quotation_group': 'ใบที่ 3',
+                           'customer_product_code': 'P00356'})
+    normalized = normalize_requirements(request, {})
+    assert normalized.extra_constraints == {'model': 'ThinkPad E14 G7'}
+    assert normalized.preferences == {'quotation_group': 'ใบที่ 3', 'customer_product_code': 'P00356'}
+    assert normalize_requirements(normalized, {}) == normalized
+
+
+def test_razor_typo_is_normalized_for_computer_accessories():
+    request = RequirementSet(request_type='SPECIFICATION', category='Accessory', brand='razor', quantity=1)
+    assert normalize_requirements(request, {}).brand == 'Razer'
+
+
 @pytest.mark.parametrize("brand,expected", [("HP", "OFFER_SELECTED"), ("Brother", "OFFER_SELECTED"),
     ("Canon", "NO_VALID_OFFER")])
 def test_explicit_brand_alternatives_match_either_brand_without_widening(brand, expected):

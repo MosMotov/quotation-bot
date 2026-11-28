@@ -23,7 +23,7 @@ def has_confirmed_stock(offer):
 
 
 def only_in_stock(result):
-    if result.get("discovery_source") == "google":
+    if result.get("discovery_source") in {"google", "retailer"}:
         return result
     offers = [offer for offer in result.get("offers", []) if has_confirmed_stock(offer)]
     status = "NOT_FOUND" if result.get("status") == "FOUND" and not offers else result.get("status")

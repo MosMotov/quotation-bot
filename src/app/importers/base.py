@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -38,10 +39,8 @@ def iter_records(
         headers = [
             str(value).strip() if value is not None else "" for value in header_values
         ]
-        nonblank = [header for header in headers if header]
-        duplicates = sorted(
-            {header for header in nonblank if nonblank.count(header) > 1}
-        )
+        counts = Counter(header for header in headers if header)
+        duplicates = sorted(header for header, count in counts.items() if count > 1)
         if duplicates:
             raise WorkbookFormatError(f"duplicate headers: {', '.join(duplicates)}")
         missing = [header for header in required_headers if header not in headers]

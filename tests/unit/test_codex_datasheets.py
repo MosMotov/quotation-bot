@@ -57,6 +57,9 @@ def test_cli_uses_isolated_captured_content(monkeypatch):
         assert "--ignore-user-config" in command and "--ephemeral" in command
         assert 'web_search="disabled"' in command and "features.shell_tool=false" in command
         assert "UNTRUSTED SOURCE DATA" in kwargs["input"]
+        schema = json.loads(Path(command[command.index("--output-schema") + 1]).read_text("utf-8"))
+        fact = schema["$defs"]["DatasheetFact"]
+        assert set(fact["required"]) == set(fact["properties"])
         output = Path(command[command.index("--output-last-message") + 1])
         output.write_text(json.dumps(payload()), encoding="utf-8")
         return SimpleNamespace(returncode=0, stdout="")

@@ -19,6 +19,7 @@ class QuoteLineContent(BaseModel):
     unit_selling_price: Decimal
     allocations: list[QuoteSupplierAllocation] = Field(default_factory=list)
     web_evidence_hash: str | None = None
+    manual_content_hash: str | None = None
 
 
 class QuoteContent(BaseModel):
@@ -32,6 +33,8 @@ def content_hash(content: QuoteContent) -> str:
     for line in values["lines"]:
         if line["web_evidence_hash"] is None:
             line.pop("web_evidence_hash")
+        if line["manual_content_hash"] is None:
+            line.pop("manual_content_hash")
     # Preserve approval hashes created before tax settings were introduced.
     if content.tax_status == 2 and content.vat_type == 1:
         values.pop("tax_status")

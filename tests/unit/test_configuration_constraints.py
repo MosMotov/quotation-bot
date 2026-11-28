@@ -40,3 +40,27 @@ def test_unparseable_group_remains_unknown(expression):
 def test_repeated_bounds_in_one_branch_require_both():
     assert evaluate(16, 1024, 'installed_ram_gb >= 8 AND installed_ram_gb <= 16')['status'] == 'pass'
     assert evaluate(32, 1024, 'installed_ram_gb >= 8 AND installed_ram_gb <= 16')['status'] == 'fail'
+
+
+def test_datasheet_research_uses_individual_fields_of_either_configuration():
+    from app.services.supplier_recovery import requested_knowledge_keys
+    req = RequirementSet(request_type='SPECIFICATION', extra_constraints={'configuration_alternatives': EXPRESSION})
+    assert requested_knowledge_keys(req) == ['installed_ram_gb', 'ssd_gb']
+
+
+def test_informal_printer_request_includes_subtypes_but_excludes_supplies():
+    from app.domain.catalogue_contract import category_matches, category_retrieval_keys
+    for spelling in ('เครื่องปริ้นท์', 'ปริ๊นเตอร์', 'printers'):
+        assert 'laser printer' in category_retrieval_keys(spelling)
+        assert category_matches('เครื่องพิมพ์เลเซอร์', spelling)
+        assert not category_matches('laser toner', spelling)
+    assert not category_matches('inkjet printer', 'laser printer')
+
+
+def test_quantity_classifiers_do_not_require_a_datasheet_but_packaging_is_preserved():
+    from app.domain.catalogue_contract import normalize_requirements
+    for unit in ('ชิ้น', 'เครื่อง', 'กล่อง', 'packs of 10'):
+        req = RequirementSet(request_type='EXACT_SKU', exact_sku='EP2-06630', quantity=2,
+            extra_constraints={'quantity_unit': unit})
+        result = normalize_requirements(req, {})
+        assert (result.preferences if unit in ('ชิ้น', 'เครื่อง') else result.extra_constraints)['quantity_unit'] == unit

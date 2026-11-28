@@ -60,6 +60,17 @@ def test_search_preserves_unverified_quantity_and_source(monkeypatch):
     assert result["offers"][0]["url"] == "https://supplier.co.th/product/abc"
 
 
+def test_search_keeps_matching_product_with_lower_published_stock(monkeypatch):
+    from app.services.supplier_search import CodexSupplierSearch
+
+    row = {**offer(), "stock_count": 1, "stock_text": "In stock: 1 unit"}
+    row["checks"].append({"requirement": "quantity", "status": "mismatch", "evidence": "1 of 2 units"})
+    install_cli(monkeypatch, [row])
+    result = CodexSupplierSearch().search(requirement())
+    assert result["status"] == "FOUND"
+    assert result["offers"][0]["stock_count"] == 1 and result["offers"][0]["unverified"] == ["quantity"]
+
+
 @pytest.mark.parametrize(
     "change",
     [

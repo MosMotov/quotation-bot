@@ -7,4 +7,4 @@ call docker compose up -d --wait --wait-timeout 120 postgres
 if errorlevel 1 exit /b 1
 call powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0start-local.ps1"
 if errorlevel 1 exit /b 1
-echo Demo is running at http://127.0.0.1:8000/dashboard
+echo Demo is running. Send /menu in Telegram.

@@ -59,40 +59,58 @@ if ($docker) {
     }
 }
 
-foreach ($port in @(8000, 8010)) {
+$appPort = [int](& $python -c "from app.config import get_settings; print(get_settings().app_local_port)")
+if ($LASTEXITCODE -ne 0 -or $appPort -eq 8010) { throw "Invalid app port." }
+foreach ($port in @($appPort, 8010)) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
         throw "Port $port is already in use. Stop the existing service before starting the local stack."
     }
 }
 
-New-Item -ItemType Directory -Force -Path "data\logs", "data\telegram", "data\gmail\attachments" | Out-Null
+New-Item -ItemType Directory -Force -Path "data\logs", "data\telegram" | Out-Null
 & $python -m alembic upgrade head
 if ($LASTEXITCODE -ne 0) { throw "Database migrations failed. Check local PostgreSQL and DATABASE_URL." }
-& $python -m app.seed
-if ($LASTEXITCODE -ne 0) { throw "Demo data seeding failed." }
+if (-not (Test-Path -LiteralPath "data\installed-profile")) {
+    & $python -m app.seed
+    if ($LASTEXITCODE -ne 0) { throw "Demo data seeding failed." }
+} elseif (Test-Path -LiteralPath "secrets\team-install.json") {
+    & $python scripts/install_profile.py team
+    if ($LASTEXITCODE -ne 0) { throw "Telegram team setup failed." }
+}
 
 $entries = @(
     @{ name = "mock-quotation"; args = @("-m", "uvicorn", "mock_quotation.main:app", "--host", "127.0.0.1", "--port", "8010") },
-    @{ name = "app"; args = @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000") },
-    @{ name = "job-worker"; args = @("-m", "app.jobs.worker") },
-    @{ name = "telegram-worker"; args = @("-m", "app.telegram.worker") },
-    @{ name = "gmail-worker"; args = @("-m", "app.email.worker") }
+    @{ name = "app"; args = @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "$appPort") },
+    @{ name = "job-worker"; args = @("-m", "app.jobs.worker", "--lane", "interactive") },
+    @{ name = "research-worker"; args = @("-m", "app.jobs.worker", "--lane", "background") },
+    @{ name = "catalogue-worker"; args = @("-m", "app.jobs.worker", "--lane", "catalogue") },
+    @{ name = "telegram-worker"; args = @("-m", "app.telegram.worker") }
 )
 $started = @()
+$mobileFlag = Join-Path $root "data\mobile-enabled"
+$mobileExe = Join-Path $root "data\tools\cloudflared.exe"
+if (Test-Path -LiteralPath $mobileFlag) {
+    if (-not (Test-Path -LiteralPath $mobileExe)) { throw "Missing data/tools/cloudflared.exe" }
+    $entries += @{ name = "mobile-tunnel"; executable = $mobileExe; args = @("tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:$appPort") }
+    $env:QUOTATION_TUNNEL_LOG = Join-Path $root "data\logs\mobile-tunnel.err.bootstrap.log"
+    # Clear the previous address before any worker can deliver a message.
+    Initialize-LocalLogs $root "mobile-tunnel"
+}
 $env:QUOTATION_MANAGED_LOGGING = "1"
 $ownsRegistry = $false
 try {
     foreach ($entry in $entries) {
-        Initialize-LocalLogs $root $entry.name
+        if ($entry.name -ne "mobile-tunnel") { Initialize-LocalLogs $root $entry.name }
         $outLog = Join-Path $root "data\logs\$($entry.name).out.bootstrap.log"
         $errLog = Join-Path $root "data\logs\$($entry.name).err.bootstrap.log"
-        $process = Start-Process -FilePath $python -ArgumentList $entry.args `
+        $executable = if ($entry.executable) { $entry.executable } else { $python }
+        $process = Start-Process -FilePath $executable -ArgumentList $entry.args `
             -WorkingDirectory $root -WindowStyle Hidden `
             -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
         $started += [pscustomobject]@{
             name = $entry.name
             pid = $process.Id
-            executable = $python
+            executable = $executable
             expected = ($entry.args -join " ")
             args = $entry.args
             createdAt = (Get-CimInstance Win32_Process -Filter "ProcessId = $($process.Id)").CreationDate.ToUniversalTime().ToString("o")
@@ -137,7 +155,7 @@ try {
     throw
 }
 
-Write-Host "Local stack is running: http://127.0.0.1:8000/dashboard"
+Write-Host "Local stack is running. Send /menu in Telegram."
 Write-Host "Logs: $root\data\logs"
 } finally {
     if ($acquired) { $startupMutex.ReleaseMutex() }

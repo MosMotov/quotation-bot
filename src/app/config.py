@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     telegram_allowed_chat_id: int | None = None
     telegram_poll_timeout_seconds: int = 30
     app_base_url: str = "http://localhost:8000"
+    app_local_port: int = Field(default=8000, ge=1, le=65535)
     web_login_username: str = "quotation"
     web_login_enabled: bool = True
     web_login_password: SecretStr | None = None
@@ -32,13 +33,14 @@ class Settings(BaseSettings):
     codex_enquiry_model: str = Field(default=ENQUIRY_MODEL, min_length=1, pattern=r"^\S+$")
     codex_enquiry_reasoning_effort: Literal["low", "medium", "high", "xhigh"] = ENQUIRY_REASONING_EFFORT
     codex_web_product_model: str = Field(default="gpt-6-luna", min_length=1, pattern=r"^\S+$")
-    codex_web_product_reasoning_effort: Literal["low", "medium", "high", "xhigh"] = "high"
+    codex_web_product_reasoning_effort: Literal["low", "medium", "high", "xhigh"] = "medium"
     web_search_timeout_seconds: int = Field(default=65, ge=10, le=300)
     web_search_artifact_dir: str = "data/web-search"
     google_search_session_file: str = "data/google-search-session.json"
     serper_api_key: SecretStr | None = Field(default=None, repr=False)
     serper_api_key_file: str | None = None
     serper_timeout_seconds: int = Field(default=20, ge=5, le=60)
+    email_intake_enabled: bool = False
     gmail_client_id: str | None = None
     gmail_client_id_file: str | None = None
     gmail_client_secret: str | None = None

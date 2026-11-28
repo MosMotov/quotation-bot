@@ -32,10 +32,14 @@ def header_key(value):
     return re.sub(r"[\W_]+", "", str(value or "").casefold())
 
 
+HEADER_KEYS = {field: frozenset(map(header_key, aliases)) for field, aliases in zip(FIELDS, ALIASES)}
+
+
 def suggest_mapping(headers):
     result = {}
-    for field, aliases in zip(FIELDS, ALIASES):
-        matches = [i for i, header in enumerate(headers) if header_key(header) in {header_key(a) for a in aliases}]
+    keys = [header_key(header) for header in headers]
+    for field, aliases in HEADER_KEYS.items():
+        matches = [i for i, key in enumerate(keys) if key in aliases]
         result[field] = matches[0] if len(matches) == 1 else None
     return result
 
@@ -68,8 +72,6 @@ def sheets(path):
     except (BadZipFile, KeyError, OSError) as exc:
         raise ValueError("ไฟล์ Excel ไม่ถูกต้อง กรุณาส่ง .xlsx ที่เปิดอ่านได้") from exc
     try:
-        if len(workbook.worksheets) > 50:
-            raise ValueError("รองรับไม่เกิน 50 ชีตต่อไฟล์ กรุณาแบ่งไฟล์")
         for sheet in workbook:
             yield sheet.title, sheet.iter_rows(values_only=True)
     finally:
@@ -112,9 +114,27 @@ class MappedSupplierImporter:
     importer_key = "TELEGRAM_MAPPED"
 
     def __init__(self, supplier_code, table, mapping, received_at):
-        self.supplier_code, self.table, self.mapping, self.received_at = supplier_code, table, mapping, received_at
+        self.supplier_code, self.table, self.received_at = supplier_code, table, received_at
+        self.mapping = dict(mapping)
+        self.fixed_cost = None
+        if isinstance(mapping.get('cost'), dict):
+            if set(mapping['cost']) != {'fixed_thb'}:
+                raise ValueError('รูปแบบต้นทุนคงที่ไม่ถูกต้อง')
+            try:
+                raw = mapping['cost']['fixed_thb']
+                value = Decimal(str(raw))
+                if isinstance(raw, bool) or not value.is_finite() or not 0 < value <= Decimal('9999999999999999.99'):
+                    raise ValueError()
+                self.fixed_cost = value.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                if self.fixed_cost <= 0:
+                    raise ValueError()
+            except (InvalidOperation, ValueError):
+                raise ValueError('ต้นทุนคงที่ต้องเป็นจำนวนเงิน THB ที่มากกว่าศูนย์') from None
+            self.mapping['cost'] = None
+        mapping = self.mapping
         selected = [v for v in mapping.values() if v is not None]
-        if any(mapping.get(field) is None for field in FIELDS[:3]):
+        required = ('sku', 'stock') if self.fixed_cost is not None else FIELDS[:3]
+        if any(mapping.get(field) is None for field in required):
             raise ValueError("กรุณาเลือกคอลัมน์รหัสสินค้า ต้นทุน และจำนวนสต็อกให้ครบ")
         if len(selected) != len(set(selected)) or any(not isinstance(v, int) or not 0 <= v < len(table["headers"]) for v in selected):
             raise ValueError("การเลือกคอลัมน์ไม่ถูกต้องหรือใช้คอลัมน์เดียวซ้ำกัน")
@@ -135,6 +155,8 @@ class MappedSupplierImporter:
                     continue
                 values = {field: cells[index] if index is not None and index < len(cells) else None
                           for field, index in self.mapping.items()}
+                if self.fixed_cost is not None:
+                    values['cost'] = self.fixed_cost
                 yield {"values": values, "source_sheet": name, "source_row": number,
                        "raw_values": json_safe(dict(zip(self.table["headers"], cells)))}
 
@@ -187,7 +209,8 @@ class MappedSupplierImporter:
                    "timestamp": timestamp, "location": values.get("location")}
         return SupplierObservationInput(sku_raw=str(values.get("sku") or ""), sku_normalized=sku,
             description_raw=str(values["description"]) if values.get("description") is not None else None,
-            unit_cost_raw=str(values.get("cost") or ""), unit_cost_thb=price,
+            unit_cost_raw=(f'{self.fixed_cost} (operator-defined fixed THB)' if self.fixed_cost is not None
+                else str(values.get("cost") or "")), unit_cost_thb=price,
             stock_raw=str(values.get("stock") if values.get("stock") is not None else ""), stock_qty=stock,
             currency_raw=str(values.get("currency") or "THB (operator confirmed)"),
             currency_normalized="THB" if currency in {"THB", "บาท", "฿"} else currency,

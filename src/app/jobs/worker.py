@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import argparse
 import signal
 import socket
 import time
@@ -13,7 +14,6 @@ import httpx
 from app.clock import SystemBangkokClock
 from app.config import Settings, get_settings
 from app.persistence.db import create_engine_from_settings, create_session_factory
-from app.parsers.codex_email_classifier import CodexEnquiryClassifier
 from app.services.external_quotations import (
     ExternalQuotationService,
 )
@@ -25,7 +25,7 @@ from app.services.worker_monitoring import WorkerMonitor
 logger = logging.getLogger(__name__)
 
 
-def build_worker(settings: Settings | None = None) -> JobWorker:
+def build_worker(settings: Settings | None = None, *, lane="all") -> JobWorker:
     config = settings or get_settings()
     clock = SystemBangkokClock()
     factory = create_session_factory(create_engine_from_settings(config))
@@ -45,7 +45,8 @@ def build_worker(settings: Settings | None = None) -> JobWorker:
         ExternalQuotationService(factory, clock, provider, payload_builder=builder)
     )
     worker_id = f"{socket.gethostname()}-{uuid4().hex[:8]}"
-    monitor = WorkerMonitor(factory, 'job-worker', clock=clock,
+    service_name = {'background': 'research-worker', 'catalogue': 'catalogue-worker'}.get(lane, 'job-worker')
+    monitor = WorkerMonitor(factory, service_name, clock=clock,
         interval_seconds=config.worker_heartbeat_interval_seconds,
         stall_seconds=config.job_worker_stall_seconds)
     job_handlers = {
@@ -68,6 +69,11 @@ def build_worker(settings: Settings | None = None) -> JobWorker:
         CodexDatasheetVerifier(config.codex_cli_path))
     job_handlers["DISCOVER_PRODUCT_DOCUMENTS"] = research.discover
     job_handlers["ANALYSE_PRODUCT_DOCUMENT"] = ProductDocumentJobHandler(research)
+    from app.parsers.codex_products import CodexProductAnalyser
+    from app.services.supplier_enrichment import CATALOGUE_FIELDS, SupplierCatalogueEnrichment
+    enrichment = SupplierCatalogueEnrichment(factory, clock,
+        CodexProductAnalyser(config.codex_cli_path, attribute_keys=CATALOGUE_FIELDS), queue)
+    job_handlers['ENRICH_SUPPLIER_CATALOGUE'] = enrichment
     workflow = None
     if all(
         (
@@ -76,8 +82,6 @@ def build_worker(settings: Settings | None = None) -> JobWorker:
             config.telegram_allowed_chat_id,
         )
     ):
-        from app.jobs.email_classification import EmailClassificationJobHandler
-        from app.jobs.enquiries import EnquiryJobHandler
         from app.jobs.supplier_uploads import SupplierUploadJobHandler
         from app.jobs.telegram_text import TelegramTextJobHandler
         from app.jobs.quotation_notifications import QuotationCreatedNotification
@@ -88,19 +92,25 @@ def build_worker(settings: Settings | None = None) -> JobWorker:
         job_handlers["NOTIFY_QUOTE_CREATED"] = QuotationCreatedNotification(
             factory, clock, workflow.gateway, chat_id=lambda: workflow.allowed_chat_id)
         workflow.supplier_search.metrics = monitor
-        job_handlers["CLASSIFY_EMAIL"] = EmailClassificationJobHandler(
-            factory=factory,
-            clock=clock,
-            classifier=CodexEnquiryClassifier(
-                config.codex_cli_path, config.codex_timeout_seconds
-            ),
-            workflow=workflow,
-        )
-        job_handlers["PROCESS_ENQUIRY"] = EnquiryJobHandler(workflow)
+        if config.email_intake_enabled:
+            from app.jobs.email_classification import EmailClassificationJobHandler
+            from app.jobs.enquiries import EnquiryJobHandler
+            from app.parsers.codex_email_classifier import CodexEnquiryClassifier
+            job_handlers["CLASSIFY_EMAIL"] = EmailClassificationJobHandler(
+                factory=factory, clock=clock,
+                classifier=CodexEnquiryClassifier(config.codex_cli_path, config.codex_timeout_seconds),
+                workflow=workflow)
+            job_handlers["PROCESS_ENQUIRY"] = EnquiryJobHandler(workflow)
         job_handlers["TELEGRAM_SUPPLIER_UPLOAD"] = SupplierUploadJobHandler(workflow.supplier_uploads)
         job_handlers["PROCESS_TELEGRAM_TEXT"] = TelegramTextJobHandler(workflow.text_requests)
     from app.jobs.reevaluate_enquiry import ReevaluateEnquiryJobHandler
     job_handlers["REEVALUATE_ENQUIRY"] = ReevaluateEnquiryJobHandler(factory, clock, queue, workflow)
+    background_types = {"DISCOVER_PRODUCT_DOCUMENTS", "ANALYSE_PRODUCT_DOCUMENT", "REEVALUATE_ENQUIRY"}
+    if lane != "all":
+        lanes = {**dict.fromkeys(background_types, 'background'), 'ENRICH_SUPPLIER_CATALOGUE': 'catalogue'}
+        job_handlers = {key: handler for key, handler in job_handlers.items()
+                        if lanes.get(key, 'interactive') == lane}
+    queue.job_types = tuple(job_handlers)
     return JobWorker(
         queue,
         worker_id,
@@ -165,10 +175,13 @@ def run_worker(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lane", choices=("all", "interactive", "background", "catalogue"), default="all")
+    lane = parser.parse_args().lane
     from app.ops.logging import configure_service_logging
-    configure_service_logging("job-worker")
+    configure_service_logging({'background': 'research-worker', 'catalogue': 'catalogue-worker'}.get(lane, 'job-worker'))
     config = get_settings()
-    worker = build_worker(config)
+    worker = build_worker(config, lane=lane)
     stop_event = Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop_event.set())

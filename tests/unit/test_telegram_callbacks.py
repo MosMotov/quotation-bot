@@ -11,6 +11,8 @@ from app.telegram.callbacks import CallbackAction, parse_callback
         ("c:34:u", CallbackAction("comparison", 34, "use")),
         ("p:34:u", CallbackAction("product_option", 34, "use")),
         ("o:34:5", CallbackAction("product_options", 34, "page", (5,))),
+        ("o:34:0", CallbackAction("product_options", 34, "page", (0,))),
+        ("v:34:5", CallbackAction("web_options", 34, "page", (5,))),
         ("c:34:x", CallbackAction("comparison", 34, "unselect")),
         ("b:34:u", CallbackAction("combined_quote", 34, "use")),
         ("w:34:r", CallbackAction("web_offer", 34, "review")),
@@ -30,7 +32,7 @@ def test_compact_callback_payloads(payload, expected) -> None:
 
 @pytest.mark.parametrize(
     "payload", ["", "e:x:y", "e:1:a", "unknown:1:y", "e:1:y:extra", "i:1:c", "i:1:c:-1", "i:1:h:0:1:2:3",
-                "o:1:0", "o:1:-5", "o:1:2", "o:1:5:10", "o:0:5", "o:1:x"]
+                "v:1:-5", "o:1:-5", "o:1:2", "o:1:5:10", "o:0:5", "o:1:x"]
 )
 def test_malformed_callbacks_are_rejected(payload) -> None:
     with pytest.raises(ValueError, match="callback"):

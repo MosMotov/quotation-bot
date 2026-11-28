@@ -80,11 +80,13 @@ def test_build_worker_wires_config_without_connecting_database(monkeypatch) -> N
     assert worker.workflow.allowed_chat_id == 202
     assert worker.workflow.enquiry_parser.model == "candidate-model"
     assert worker.workflow.enquiry_parser.reasoning_effort == "high"
+    assert worker.workflow.gmail_reconnect is None
+    assert worker.workflow.email_intake_enabled is False
 
 
 def test_build_worker_wires_private_gmail_reconnection():
     from app.services.gmail_reconnect import GmailReconnect
-    settings = Settings(_env_file=None,
+    settings = Settings(_env_file=None, email_intake_enabled=True,
         database_url="postgresql+psycopg://quotation:quotation@localhost/test",
         telegram_bot_token="token", telegram_allowed_user_id=101, telegram_allowed_chat_id=202)
     worker = build_worker(settings)

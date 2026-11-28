@@ -3,6 +3,9 @@
 <div class="history-actions"><a href="/history">← History</a><a href="/enquiries/{{ record.id }}">Open enquiry workspace</a>{% if email %}<a href="/emails/{{ email.id }}">Original email #{{ email.id }}</a>{% endif %}</div>
 <article class="card">
   <div class="section-heading history-card-heading"><h2>{{ record.subject or 'No subject' }}</h2><span class="badge">{{ record.status }}</span></div>
+  {% if search_outcome.found %}<p><a href="/enquiries/{{ record.id }}#web-offers">พบแหล่งสินค้าจากเว็บ {{ search_outcome.found }} รายการ · ดูผลค้นหาและรายการที่เลือก</a></p>{% endif %}
+  {% if search_outcome.failed %}<p>ค้นเว็บไม่สำเร็จ {{ search_outcome.failed }} รายการ</p>{% endif %}
+  {% if search_outcome.not_found %}<p>ค้นเว็บแล้ว ยังไม่พบ {{ search_outcome.not_found }} รายการ</p>{% endif %}
   <dl class="history-metadata">
     <div><dt>Unique enquiry ID</dt><dd><code>{{ record.history_id }}</code></dd></div>
     <div><dt>Customer</dt><dd>{{ record.customer_name or '—' }}</dd></div>
@@ -28,7 +31,7 @@
         <td><div class="history-document-links"><a href="/quotation-versions/{{ version.id }}/document/pdf">Draft PDF</a><a href="/quotation-versions/{{ version.id }}/document/xlsx">Excel</a></div>
           {% for document in documents_by_version[version.id] %}
           <div class="history-external"><strong>{{ document.external_code or document.external_id or 'Document pending' }}</strong><small>{{ document.provider }} · {{ document.external_status or 'Unknown' }}</small>
-            {% if document.provider == 'PEAK_MOCK' and mock_quotation_url and document.external_id %}<a href="{{ mock_quotation_url }}/v1/quotations/{{ document.external_id|urlencode }}/view" target="_blank" rel="noopener noreferrer">Open mock document</a>
+            {% if document.provider == 'PEAK_MOCK' and show_mock_documents and document.external_id %}<a href="/mock-documents/{{ document.id }}/view" target="_blank" rel="noopener noreferrer">Open mock document</a>
             {% elif document.document_link and document.document_link.startswith('https://') %}<a href="{{ document.document_link }}" target="_blank" rel="noopener noreferrer">Open PEAK document</a>{% endif %}
           </div>{% else %}<small>No external document for this version</small>{% endfor %}
         </td>

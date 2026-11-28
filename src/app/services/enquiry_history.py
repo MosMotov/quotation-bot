@@ -4,10 +4,26 @@ from sqlalchemy import String, and_, cast, func, or_, select
 
 from app.persistence.models import (
     Approval, Comparison, Email, Enquiry, EnquiryItem, ExternalAttempt,
-    ExternalDocument, Quotation, QuotationVersion, WebSupplierOffer, WorkflowEvent,
+    ExternalDocument, Quotation, QuotationVersion, WebSupplierOffer, WorkflowEvent, EnquiryRequirement,
 )
 
 PAGE_SIZE = 25
+
+
+def search_outcomes(session, enquiry_ids):
+    outcomes = {key: {"found": 0, "failed": 0, "not_found": 0} for key in enquiry_ids}
+    rows = session.execute(select(EnquiryItem.enquiry_id, EnquiryRequirement.raw_extraction_json)
+        .join(EnquiryRequirement, EnquiryRequirement.enquiry_item_id == EnquiryItem.id)
+        .where(EnquiryItem.enquiry_id.in_(enquiry_ids))).all()
+    for enquiry_id, raw in rows:
+        search = (raw or {}).get('supplier_search', {})
+        if search.get('status') == 'FOUND' and search.get('offers'):
+            outcomes[enquiry_id]['found'] += 1
+        elif search.get('status') == 'FAILED':
+            outcomes[enquiry_id]['failed'] += 1
+        elif search.get('status') == 'NOT_FOUND':
+            outcomes[enquiry_id]['not_found'] += 1
+    return outcomes
 
 
 def enquiry_number(history_id):
@@ -51,7 +67,8 @@ def history_page(session, query, status, page):
     rows = session.execute(select(Enquiry, func.coalesce(counts.c.quote_count, 0)).outerjoin(
         counts, counts.c.enquiry_id == Enquiry.id).where(*conditions).order_by(
         Enquiry.created_at.desc(), Enquiry.id.desc()).limit(PAGE_SIZE).offset((page - 1) * PAGE_SIZE)).all()
-    return {"records": [{"enquiry": row[0], "quote_count": row[1]} for row in rows],
+    outcomes = search_outcomes(session, [row[0].id for row in rows])
+    return {"records": [{"enquiry": row[0], "quote_count": row[1], "search_outcome": outcomes[row[0].id]} for row in rows],
             "total": total, "page": page, "pages": max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)}
 
 
@@ -93,7 +110,8 @@ def history_detail(session, history_id):
         versions_by_quote[version.quotation_id].append(version)
     for document in documents:
         documents_by_version[document.quotation_version_id].append(document)
-    return {"record": enquiry, "email": session.get(Email, enquiry.email_id) if enquiry.email_id else None,
+    return {"record": enquiry, "search_outcome": search_outcomes(session, [enquiry.id])[enquiry.id],
+            "email": session.get(Email, enquiry.email_id) if enquiry.email_id else None,
             "items": items, "quotes": quotes, "versions_by_quote": versions_by_quote,
             "documents_by_version": documents_by_version, "approvals": approvals,
             "attempts": attempts, "events": events}

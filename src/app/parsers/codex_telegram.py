@@ -43,7 +43,7 @@ class TelegramPlan(BaseModel):
 
 class CodexTelegramParser:
     parser_type = "CODEX_TELEGRAM"
-    parser_version = "3"
+    parser_version = "6"
 
     def __init__(self, cli_path="codex", timeout_seconds=120, *, model=ENQUIRY_MODEL,
                  reasoning_effort=ENQUIRY_REASONING_EFFORT):
@@ -129,9 +129,12 @@ class CodexTelegramParser:
                 raise ValueError("SKU is absent from supplied evidence")
 
     def interpret(self, source):
+        from app.parsers.catalogue_context import prompt_catalogue_context
         payload = {key: source.get(key) for key in
                    ("message", "quoted_customer_text", "reference_requirements", "reference_customer_text",
                     "reference_messages", "reference_clarification_questions", "catalogue_context")}
+        message = " ".join(str(payload.get(key) or "") for key in payload if key != "catalogue_context")
+        payload["catalogue_context"] = prompt_catalogue_context(source.get("catalogue_context") or {}, message)
         with tempfile.TemporaryDirectory(prefix="quotation-telegram-") as directory:
             schema, output = Path(directory) / "schema.json", Path(directory) / "result.json"
             schema.write_text(json.dumps(self.schema), encoding="utf-8")

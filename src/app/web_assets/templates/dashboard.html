@@ -27,7 +27,6 @@
 <section class="status-grid" aria-label="Service health and integration activity">
   <article class="card"><span class="label">Application</span><strong><span class="status-dot ok"></span>Available</strong></article>
   <article class="card"><span class="label">{{ "PEAK simulator" if provider_mode == "PEAK_MOCK" else "PEAK API" }}</span><strong><span class="status-dot {{ 'ok' if mock_status == 'Available' else 'warn' }}"></span>{{ mock_status }}</strong></article>
-  <article class="card"><span class="label">Gmail</span><strong><span class="status-dot {{ 'ok' if gmail_activity else 'muted' }}"></span>{% if gmail_activity %}{{ gmail_activity }} emails imported{% else %}No activity yet{% endif %}</strong></article>
   <article class="card"><span class="label">Telegram</span><strong><span class="status-dot {{ 'ok' if telegram_activity else 'muted' }}"></span>{% if telegram_activity %}{{ telegram_activity }} messages sent{% else %}No activity yet{% endif %}</strong></article>
 </section>
 <h2>Workflow snapshot</h2>

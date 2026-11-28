@@ -6,6 +6,11 @@
   <p>รายการ {{ item.line_no }} · {{ offer.supplier }} · ต้นทุน {{ offer.unit_cost_thb }} THB/หน่วย</p>
   <p>ตรวจเมื่อ {{ offer.checked_at }} · จำนวนที่ผู้ตรวจยืนยัน {{ offer.confirmed_quantity or 'ยังไม่ยืนยัน' }}</p>
   <p><a href="{{ offer.url }}" target="_blank" rel="noopener noreferrer">หน้าสินค้าของผู้ขาย</a></p>
+  {% if offer.is_current %}<p><a class="button" href="/web-offers/{{ offer.id }}/add">เพิ่มเข้าใบเสนอราคา</a></p>{% endif %}
+  {% if offer.evidence_json.get('operator_review') %}
+  <p><strong>ข้อมูลที่ผู้ตรวจยืนยัน</strong> · {{ offer.evidence_json['operator_review']['actor'] }} · {{ offer.evidence_json['operator_review']['note'] }}</p>
+  <p><a href="/web-offers/{{ offer.evidence_json['operator_review']['source_offer_id'] }}">ดูหลักฐานที่ระบบอ่านไว้เดิม</a></p>
+  {% endif %}
   <p>{{ offer.evidence_json.get('stock_text', '') }}</p>
   {% if offer.evidence_json.get('summary') %}<p>{{ offer.evidence_json['summary'] }}</p>{% endif %}
   {% if offer.confirmed_at %}<p>ยืนยันโดย {{ offer.confirmed_by }} เมื่อ {{ offer.confirmed_at }} · {{ offer.confirmation_note }}</p>{% endif %}

@@ -23,6 +23,8 @@ def spec_text(value):
     text = re.sub(r"\bpci\s*express\b|\bpci-e\b", "pcie", text)
     text = text.replace("ไร้สาย", "wireless").replace("แบบมีสาย", "wired")
     text = text.replace("ตัวรับสัญญาณ", " receiver ").replace("ตัวรับ", " receiver ")
+    text = re.sub(r"\bserial\s+ata\b", "sata", text)
+    text = re.sub(r"\bsata\s+(6|3|1\.5)g\b", r"sata \1 gb/s", text)
     return text
 
 
@@ -60,6 +62,10 @@ def _traits(key, text):
             "usb_receiver": r"\busb(?:[ -]?[ac])?\s*(?:(?:nano|wireless)\s+)?(?:receiver|dongle)\b|\breceiver\s+usb(?:[ -]?[ac])?\b",
         },
         "interface": {
+            "hdmi": r"\bhdmi\b(?:\s*(\d+(?:\.\d+)?))?",
+            "displayport": r"\b(?:display\s*port|dp)\b(?:\s*(\d+(?:\.\d+)?))?",
+            "vga": r"\b(?:vga|d-?sub)\b",
+            "ethernet": r"\b(?:ethernet|rj[ -]?45)\b",
             "pcie": r"\bpcie(?=\s|\d|$)(?:\s*(?:gen(?:eration)?\s*)?(\d+(?:\.\d+)?))?(?:\s*x\s*(\d+))?",
             "nvme": r"\bnvme\b(?:\s*(\d+\.\d+))?",
             "sata": r"\bsata\b(?:\s*(iii|ii|i|[123])\b|\s*(6|3|1\.5)\s*gb/s\b)?",
@@ -67,8 +73,12 @@ def _traits(key, text):
         "form_factor": {
             "m2": r"\bm\s*\.?\s*2\b(?:[\s-]*(2230|2242|2260|2280|22110)\b)?",
             "inch": r"(?<![\d.])(2\.5|3\.5)\s*(?:inch(?:es)?\b|[\"″]|นิ้ว)",
+            "rack_mount": r"\brack[ -]?(?:mount(?:ed|able)?|server)\b",
+            "tower": r"\btower\b",
         },
     }
+    if key in {"connection", "interface"}:
+        patterns[key]["usb"] = r"\busb(?:\s*([1-4](?:\.\d+)?))?(?:[ -]?(?:type[ -]?)?([abc]))?\b"
     for name, pattern in patterns.get(key, {}).items():
         for match in re.finditer(pattern, text):
             if name == "rf_2.4":
@@ -79,7 +89,7 @@ def _traits(key, text):
                 if facts.get("bluetooth") and band and not re.search(r"\brf\b|dedicated", before[-25:]):
                     continue
             record(name, match[1] if name == "inch" else True, match)
-            if name in {"bluetooth", "pcie", "nvme", "sata", "m2"} and match[1]:
+            if name in {"bluetooth", "pcie", "nvme", "sata", "m2", "usb", "hdmi", "displayport"} and match[1]:
                 version = match[1]
                 if name == "sata":
                     version = {"i": "1", "ii": "2", "iii": "3"}.get(version, version)
@@ -90,6 +100,8 @@ def _traits(key, text):
                 record("sata_version", {"6": "3", "3": "2", "1.5": "1"}[match[2]], match)
             if name == "pcie" and match[2]:
                 record("pcie_lanes", match[2], match)
+            if name == "usb" and match[2]:
+                record("usb_connector", match[2], match)
             if name == "usb_receiver":
                 connector = re.search(r"\busb[ -]?([ac])\b", match[0])
                 if connector:

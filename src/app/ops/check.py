@@ -106,16 +106,15 @@ def check_system(root=None):
             timeout=20, env={**os.environ, "QUOTATION_CHECK_ROOT": str(root)})
         processes = json.loads(result.stdout.decode("utf-8-sig")) if result.returncode == 0 else []
         by_name = {item["name"]: item for item in processes}
-        expected = {"app", "mock-quotation", "job-worker", "telegram-worker", "gmail-worker"}
+        expected = {"app", "mock-quotation", "job-worker", "research-worker", "catalogue-worker", "telegram-worker"}
+        if settings.email_intake_enabled:
+            expected.add('gmail-worker')
         good = expected <= by_name.keys() and all(by_name[name]["alive"] and by_name[name]["venv"] for name in expected)
-        record("windows_services", "ok" if good else "error", "All five services run from .venv as native Windows processes" if good else "Missing/stale process registry or services outside .venv")
+        record("windows_services", "ok" if good else "error", "All configured services run from .venv as native Windows processes" if good else "Missing/stale process registry or services outside .venv")
     except Exception as exc:
         record("windows_services", "error", type(exc).__name__ + ": cannot inspect Windows processes")
-    base = settings.app_base_url.rstrip("/")
+    base = f"http://127.0.0.1:{settings.app_local_port}"
     try:
-        from urllib.parse import urlsplit
-        if urlsplit(base).hostname not in {"127.0.0.1", "localhost", "::1"}:
-            raise ValueError("Diagnostic HTTP checks are restricted to the local machine")
         with urlopen(base + "/health", timeout=5) as response:
             health = json.load(response)
         record("app", "ok" if health.get("status") == "ok" else "error", "Application /health")

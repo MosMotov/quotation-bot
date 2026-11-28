@@ -11,13 +11,18 @@ PROMPTS = Path(__file__).resolve().parents[1] / 'prompts'
 
 
 class CodexProductAnalyser:
-    def __init__(self, cli_path='codex', cache_dir='data/vst-analysis', timeout_seconds=600, codex_home=None):
+    def __init__(self, cli_path='codex', cache_dir='data/vst-analysis', timeout_seconds=600, codex_home=None,
+                 attribute_keys=None):
         self.cli_path, self.cache_dir, self.timeout = cli_path, Path(cache_dir), timeout_seconds
         self.codex_home = codex_home
+        self.attribute_keys = attribute_keys
         self.cache_dir.mkdir(parents=True, exist_ok=True)
 
     def analyse(self, rows, correction=None):
         prompt = (PROMPTS / 'product_attributes.md').read_text(encoding='utf-8')
+        if self.attribute_keys:
+            prompt += '\nFor this catalogue identity pass, extract only these keys: ' + ', '.join(self.attribute_keys)
+            prompt += '. Omit other attributes in this pass. Preserve every row and all source evidence rules.'
         inputs = [{key: row[key] for key in ('source_id', 'row_hash', 'brand_name', 'product_code', 'product_name', 'raw_values')} for row in rows]
         key = stable_hash({'version': VERSION, 'prompt': prompt, 'rows': inputs,
             **({'correction': correction} if correction is not None else {})})
@@ -38,7 +43,9 @@ class CodexProductAnalyser:
                 return parsed
         with tempfile.TemporaryDirectory(prefix='batch-', dir=self.cache_dir) as directory:
             output = Path(directory).resolve() / 'result.json'
-            command = [self.cli_path, 'exec', '-c', 'model_reasoning_effort="low"', '-c', 'approval_policy="never"', '--sandbox', 'read-only', '--skip-git-repo-check',
+            command = [self.cli_path, 'exec', '--model', 'gpt-6.1-sol', '-c', 'model_reasoning_effort="low"',
+                '-c', 'web_search="disabled"', '-c', 'features.shell_tool=false',
+                '-c', 'approval_policy="never"', '--sandbox', 'read-only', '--skip-git-repo-check',
                 '--ephemeral', '--ignore-user-config', '--ignore-rules', '--output-schema',
                 str((PROMPTS / 'product_attributes_schema.json').resolve()), '--output-last-message', str(output),
                 '--color', 'never', '-']

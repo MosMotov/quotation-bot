@@ -1,5 +1,5 @@
 import atexit
-from datetime import datetime, timezone
+from app.clock import utc_now
 import io
 import logging
 from logging.handlers import RotatingFileHandler
@@ -10,7 +10,7 @@ import sys
 from threading import RLock
 import time
 
-SERVICES = ("app", "mock-quotation", "job-worker", "telegram-worker", "gmail-worker", "supervisor")
+SERVICES = ("app", "mock-quotation", "job-worker", "research-worker", "catalogue-worker", "telegram-worker", "gmail-worker", "supervisor")
 _installed = False
 
 
@@ -46,7 +46,7 @@ class RotatingTextStream(io.TextIOBase):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists() and path.stat().st_size:
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+            stamp = utc_now().strftime("%Y%m%dT%H%M%S.%fZ")
             path.replace(path.with_name(path.name + f".{stamp}.{os.getpid()}.previous"))
         self.handler = StrictRotatingFileHandler(path, maxBytes=max_bytes, backupCount=backups,
                                            encoding="utf-8", delay=True)

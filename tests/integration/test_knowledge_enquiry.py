@@ -14,6 +14,29 @@ from tests.integration.test_enquiry_batch import BatchParser
 from tests.integration.test_quotations import _selected_comparison
 
 
+def test_unchanged_no_offer_results_do_not_send_repeated_telegram_summaries(postgres_session_factory, tmp_path):
+    from app.jobs.reevaluate_enquiry import ReevaluateEnquiryJobHandler
+    from app.persistence.models import Enquiry
+    from app.telegram.fake import FakeTelegramGateway
+    from tests.integration.test_telegram_workflow import _service, _email
+    factory, clock = postgres_session_factory, FixedTrialClock()
+    _selected_comparison(factory)
+    requirement = RequirementSet(request_type="EXACT_SKU", exact_sku="UNKNOWN-PART", quantity=1)
+    decision = EnquiryDecisionService(factory, clock, parser=BatchParser([requirement])).process_enquiry(
+        {"request_id": "NO-OFFER-DEDUPLICATION", "body": "UNKNOWN-PART 1"})
+    email_id = _email(factory, {"request_id": "NO-OFFER-EMAIL", "body": "UNKNOWN-PART 1"})
+    with factory.begin() as session:
+        session.get(Enquiry, decision.enquiry_id).email_id = email_id
+    gateway = FakeTelegramGateway()
+    workflow = _service(factory, gateway, tmp_path)
+    handler = ReevaluateEnquiryJobHandler(factory, clock, DurableJobQueue(factory, clock), workflow)
+    handler({"enquiry_id": decision.enquiry_id, "revision": "review:1"})
+    count = len(gateway.messages)
+    assert count > 0
+    handler({"enquiry_id": decision.enquiry_id, "revision": "review:2"})
+    assert len(gateway.messages) == count
+
+
 def test_supplier_unknown_becomes_eligible_with_reviewed_datasheet(postgres_session_factory, tmp_path):
     factory = postgres_session_factory
     clock = FixedTrialClock()
@@ -34,7 +57,8 @@ def test_supplier_unknown_becomes_eligible_with_reviewed_datasheet(postgres_sess
     assert unknown.status == EnquiryStatus.NO_VALID_OFFER
     with factory() as session:
         candidate = session.scalar(select(ComparisonCandidate).where(
-            ComparisonCandidate.comparison_id == unknown.comparison_id))
+            ComparisonCandidate.comparison_id == unknown.comparison_id,
+            ComparisonCandidate.catalogue_product_id == product_id))
         assert candidate.validation_details_json["requirement_checks"][0]["status"] == "unknown"
         research = candidate.validation_details_json["knowledge_research"]
         assert research["product_id"] == identity
@@ -43,7 +67,8 @@ def test_supplier_unknown_becomes_eligible_with_reviewed_datasheet(postgres_sess
     repeated = service.process_enquiries({"request_id": "PRINTER-REPEATED", "body": "same request"})[0]
     with factory() as session:
         repeated_candidate = session.scalar(select(ComparisonCandidate).where(
-            ComparisonCandidate.comparison_id == repeated.comparison_id))
+            ComparisonCandidate.comparison_id == repeated.comparison_id,
+            ComparisonCandidate.catalogue_product_id == product_id))
         assert repeated_candidate.validation_details_json["knowledge_research"]["job_id"] == research["job_id"]
 
     knowledge = ProductKnowledgeService(factory, clock, tmp_path)
@@ -83,8 +108,7 @@ def test_supplier_unknown_becomes_eligible_with_reviewed_datasheet(postgres_sess
         assert old.status == EnquiryStatus.NO_VALID_OFFER
         assert len(session.scalars(select(EnquiryItem).where(EnquiryItem.enquiry_id == unknown.enquiry_id)).all()) == 1
     refreshed = service.reevaluate(unknown.enquiry_id, revision="refresh:2")[0]
-    with pytest.raises(ValueError, match="stale"):
-        QuotationService(factory, clock).confirm_offer(found.comparison_id)
+    assert refreshed.comparison_id == found.comparison_id
     draft = QuotationService(factory, clock).confirm_offer(refreshed.comparison_id)
     assert draft.version_id > 0
     with factory() as session:
@@ -124,7 +148,7 @@ def test_supplier_unknown_becomes_eligible_with_reviewed_datasheet(postgres_sess
 
 def test_reevaluation_delivers_new_buttons_once_and_keeps_quote_flow(postgres_session_factory, tmp_path):
     from app.jobs.reevaluate_enquiry import ReevaluateEnquiryJobHandler
-    from app.persistence.models import Enquiry, Quotation
+    from app.persistence.models import Enquiry, Quotation, SupplierObservation
     from app.telegram.fake import FakeTelegramGateway
     from tests.integration.test_telegram_workflow import _service, _email, _callback
 
@@ -133,6 +157,8 @@ def test_reevaluation_delivers_new_buttons_once_and_keeps_quote_flow(postgres_se
     email_id = _email(factory, {"request_id": "REVIEW-NOTIFICATION", "body": "test"})
     with factory.begin() as session:
         comparison = session.get(Comparison, old_comparison)
+        chosen = session.get(ComparisonCandidate, comparison.selected_candidate_id)
+        session.get(SupplierObservation, chosen.supplier_observation_id).unit_cost_thb += 10
         item = session.get(EnquiryItem, comparison.enquiry_item_id)
         enquiry = session.get(Enquiry, item.enquiry_id)
         enquiry.email_id = email_id

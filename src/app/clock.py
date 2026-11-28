@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
@@ -26,3 +26,7 @@ class FixedTrialClock:
 class SystemBangkokClock:
     def now(self) -> datetime:
         return datetime.now(BANGKOK)
+
+
+def utc_now():
+    return datetime.now(timezone.utc)

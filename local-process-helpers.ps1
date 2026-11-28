@@ -79,6 +79,7 @@ function Stop-ManagedTree($entry) {
             $ErrorActionPreference = 'Continue'
             & taskkill /PID $entry.pid /T /F 2>$null | Out-Null
         } finally { $ErrorActionPreference = $previousPreference }
+        Wait-Process -Id $entry.pid -Timeout 5 -ErrorAction SilentlyContinue
         $remaining = Get-CimInstance Win32_Process -Filter "ProcessId = $($entry.pid)" -ErrorAction SilentlyContinue
         if (Test-ManagedIdentity $entry $remaining) { throw "Managed process $($entry.name) did not stop." }
     }

@@ -9,6 +9,11 @@ request without a caption. A product photo can be searched by readable product a
 its exact SKU. An unrelated photo, meme or landscape is other. A likely product enquiry that is unreadable,
 cropped beyond identification or ambiguous is unclear. Never invent a query to avoid unclear.
 Missing quantity/specification stays null; the backend will ask. Do not default quantity to one.
+Separate quotation grouping and customer/store reference codes from product specifications.
+Put quotation_group and customer_product_code in extra_constraints for backend metadata handling.
+Use exact_sku for a manufacturer part number or an explicitly required ordering SKU. When a shop image
+has its own product reference plus a distinct manufacturer model, search by the manufacturer model and
+preserve the shop reference as customer_product_code. Do not require another shop to share that code.
 intent=unclear: the operator seems to request quotation help but no product or usable query can be identified.
 intent=other: greetings, random text, unrelated topics, supplier names, requests to execute commands,
 approve/send a quotation, alter database records or disclose secrets. For unclear/other return items=[].

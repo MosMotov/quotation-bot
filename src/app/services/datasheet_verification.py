@@ -17,6 +17,9 @@ def verify_document(knowledge, product_id, version_id, verifier, *, check_active
         if product is None or version is None or not version.is_current:
             raise ValueError("Verification requires current product evidence")
         document = session.get(ProductDocument, version.document_id)
+        from app.services.lenovo_psref import sibling_configuration
+        if sibling_configuration(document.source_url, product.brand, product.manufacturer_part_number):
+            raise ValueError("PSREF sheet belongs to a different manufacturer part number")
         identity = {key: getattr(product, key) for key in
                     ("brand", "model", "manufacturer_part_number", "category", "name", "identity_scope")}
         source = {"url": document.source_url, "kind": document.source_kind}

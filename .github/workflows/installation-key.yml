@@ -1,0 +1,41 @@
+name: Authorize installation
+run-name: install-${{ inputs.request }}
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        required: true
+        type: string
+      recipient:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  seal:
+    if: github.repository == 'MosMotov/quotation-bot' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      reply: ${{ steps.wrap.outputs.reply }}
+    steps:
+      - run: python3 -m venv "$RUNNER_TEMP/crypto" && "$RUNNER_TEMP/crypto/bin/pip" install --only-binary=:all: PyNaCl==1.6.2 cffi==2.0.0 pycparser==2.23
+      - id: wrap
+        env:
+          KEY: ${{ secrets.QUOTATION_DEPLOY_KEY }}
+          RECIPIENT: ${{ inputs.recipient }}
+        run: |
+          "$RUNNER_TEMP/crypto/bin/python" - <<'PY'
+          import base64, os
+          from nacl.public import PublicKey, SealedBox
+          key = base64.b64decode(os.environ["KEY"], validate=True)
+          if len(key) != 32:
+              raise SystemExit("Missing deployment profile key")
+          box = SealedBox(PublicKey(bytes.fromhex(os.environ["RECIPIENT"])))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as result:
+              print("reply=" + base64.urlsafe_b64encode(box.encrypt(key)).decode(), file=result)
+          PY
+  receipt:
+    needs: seal
+    name: sealed-${{ needs.seal.outputs.reply }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'

@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from sqlalchemy import select, text, update
+from sqlalchemy.orm import load_only
 
 from app.persistence.models import (KnowledgeProduct, ProductAttributeAssertion, ProductDocument,
     ProductDocumentSection, ProductDocumentVersion, WorkflowEvent)
@@ -34,20 +35,30 @@ class ProductKnowledgeService:
 
     def capture_document(self, source_url, *, source_kind="unclassified"):
         from app.services.datasheet_capture import extract_sections, fetch_document
+        from app.services.lenovo_psref import capture_model, page_model
 
-        captured = fetch_document(source_url)
+        code = page_model(source_url)
+        if code:
+            captured = capture_model(source_url, code)
+            source_kind = "manufacturer"
+        else:
+            captured = fetch_document(source_url)
         sections = extract_sections(captured["content"], captured["media_type"], ocr=self.ocr)
         return self.store_document(captured["url"], captured["content"], captured["media_type"],
                                    sections, source_kind=source_kind)
 
     def analyse_document(self, product_id, version_id, analyser, *, requested_keys=()):
         from app.parsers.codex_datasheets import filter_evidence
+        from app.services.lenovo_psref import sibling_configuration
 
         with self.factory() as session:
             product = session.get(KnowledgeProduct, product_id)
             version = session.get(ProductDocumentVersion, version_id)
             if product is None or version is None or not version.is_current:
                 raise ValueError("An existing product and current document version are required")
+            if sibling_configuration(session.get(ProductDocument, version.document_id).source_url,
+                                     product.brand, product.manufacturer_part_number):
+                raise ValueError("PSREF sheet belongs to a different manufacturer part number")
             identity = {key: getattr(product, key) for key in
                         ("brand", "model", "manufacturer_part_number", "name", "category", "identity_scope")}
             sections = [{"id": row.id, "text": row.content, "page": row.page_number, "heading": row.heading}
@@ -208,7 +219,7 @@ class ProductKnowledgeService:
                 from app.services.jobs import DurableJobQueue
                 from app.services.research_queue import enqueue_evidence_reevaluations
                 enqueue_evidence_reevaluations(session, DurableJobQueue(self.factory, self.clock),
-                    assertion.product_id, revision=f"evidence-review:{event.id}")
+                    assertion.product_id, revision=f"evidence-review:{event.id}", changed_attribute=assertion.attribute_key)
 
     @staticmethod
     def facts_many(session, product_ids):
@@ -222,19 +233,23 @@ class ProductKnowledgeService:
             .join(ProductDocumentVersion, ProductDocumentVersion.id == ProductDocumentSection.document_version_id)
             .join(ProductDocument, ProductDocument.id == ProductDocumentVersion.document_id)).all()
         anchor_ids = {row.applicability.get("identity_section_id", section.id) for row, section, _ in rows}
-        anchors = {section.id: section for section in session.scalars(select(ProductDocumentSection).where(
-            ProductDocumentSection.id.in_(anchor_ids)))}
+        anchors = {section.id: section for _, section, _ in rows}
+        missing = anchor_ids - anchors.keys()
+        if missing:
+            anchors.update((s.id, s) for s in session.scalars(select(ProductDocumentSection).where(
+                ProductDocumentSection.id.in_(missing)).options(load_only(ProductDocumentSection.page_number))))
         grouped = {}
         for row, section, url in rows:
             grouped.setdefault((row.product_id, row.attribute_key), []).append((row, section, url))
         result = {}
         for (product_id, key), evidence in grouped.items():
             assertions = [item[0] for item in evidence]
-            values = {json.dumps([r.value_json, r.unit], sort_keys=True) for r in assertions}
-            conflict = len(values) != 1 or any(r.status == "CONFLICT" for r in assertions)
+            from app.services.knowledge_consistency import consistent_assertion
+            consistent = consistent_assertion(key, assertions)
+            conflict = consistent is None
             result.setdefault(product_id, {})[key] = {"status": "conflict" if conflict else "verified",
-                "value": None if conflict else assertions[0].value_json,
-                "unit": None if conflict else assertions[0].unit,
+                "value": None if conflict else consistent.value_json,
+                "unit": None if conflict else consistent.unit,
                 "assertion_ids": [r.id for r in assertions],
                 "sources": [{"assertion_id": row.id, "url": url, "page": section.page_number,
                     "quote": row.evidence_quote, "identity_quote": row.identity_quote,

@@ -39,11 +39,10 @@ def test_google_results_can_be_selected_with_database_items_and_quoted_in_telegr
         db_comparison = session.scalar(select(Comparison).join(EnquiryItem,
             EnquiryItem.id == Comparison.enquiry_item_id).where(EnquiryItem.enquiry_id == enquiry_id,
                                                              EnquiryItem.line_no == 1))
-    choices = [m for m in gateway.messages if m[2] and m[2][0][0][1] == f"w:{row.id}:r"]
-    assert len(choices) == 1 and "379.00 THB" in choices[0][1]
-    summaries = [m for m in gateway.messages if "พบแหล่งสินค้าจากเว็บ" in m[1]]
-    assert gateway.messages.index(choices[0]) > gateway.messages.index(summaries[-1])
+    assert len(gateway.messages) == 1 and "฿379.00" in gateway.messages[0][1]
+    assert any(button[1] == f"w:{row.id}:a" for buttons in gateway.messages[0][2] for button in buttons)
     count = len(gateway.messages)
+    workflow.app_base_url = "https://rotated.example"
     workflow.process_enquiry_email(email_id)
     assert len(gateway.messages) == count
     workflow.handle_update(_callback(1, f"w:{row.id}:u"))
@@ -92,7 +91,7 @@ def test_selecting_another_seller_and_unselecting_keeps_one_offer_per_item(postg
         assert selected_web_ids(session, result.enquiry_id) == [first.id]
 
 
-def test_invalid_or_expired_google_sources_have_no_select_button(postgres_session_factory, tmp_path):
+def test_unverified_sources_offer_add_without_selecting_automatically(postgres_session_factory, tmp_path):
     factory = postgres_session_factory
     result = mixed(factory)[2]
     service = WebOfferService(factory, FixedTrialClock())
@@ -107,9 +106,9 @@ def test_invalid_or_expired_google_sources_have_no_select_button(postgres_sessio
     gateway = FakeTelegramGateway()
     workflow = _service(factory, gateway, tmp_path)
     workflow.send_web_offer_choices(result.enquiry_id)
-    choices = [m for m in gateway.messages if m[2] and m[2][0][0][1].startswith("https://")]
+    choices = [m for m in gateway.messages if m[2] and m[2][0][0][1].startswith("w:")]
     assert len(choices) == len(cases)
-    assert all("ยังเลือกเข้ารวมไม่ได้" in m[1] for m in choices)
+    assert all("กดเพิ่มเมื่อคุณยืนยันข้อมูลแล้ว" in m[1] for m in choices)
     for index, row in enumerate(rows):
         workflow.handle_update(_callback(index + 1, f"w:{row.id}:r"))
     with factory() as session:

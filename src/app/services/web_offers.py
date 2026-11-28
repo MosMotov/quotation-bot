@@ -4,7 +4,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import select
 
-from app.persistence.models import Comparison, Enquiry, EnquiryItem, WebSupplierOffer, WorkflowEvent
+from app.persistence.models import Comparison, Enquiry, EnquiryItem, Quotation, WebSupplierOffer, WorkflowEvent
 from app.domain.web_offer_evidence import digest, validate_evidence
 from app.services.public_web import public_url
 
@@ -81,6 +81,9 @@ class WebOfferService:
 
     @staticmethod
     def validate(session, row, item, now, *, confirmed=True):
+        enquiry = session.get(Enquiry, item.enquiry_id)
+        if enquiry is None or enquiry.status in {"CANCELLED", "REJECTED"}:
+            raise ValueError("Enquiry is closed")
         validate_evidence(row, item.quantity, now, requirements_hash(session, item), confirmed=confirmed)
 
     def confirm(self, offer_id, evidence_hash, quantity, *, acknowledged, note, actor):
@@ -111,6 +114,103 @@ class WebOfferService:
                 payload_json={"evidence_hash": row.evidence_hash, "quantity": quantity, "note": row.confirmation_note},
                 actor_type="LOCAL_USER", actor_id=actor, created_at=now))
             return item.enquiry_id
+
+    def review_and_select(self, offer_id, evidence_hash, quantity, *, unit_cost_thb, available_quantity,
+                          acknowledged, specifications_confirmed, note, actor):
+        now = self.clock.now()
+        actor, note = actor.strip(), note.strip()
+        try:
+            cost = Decimal(str(unit_cost_thb))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("กรุณาระบุต้นทุนต่อหน่วยเป็นเงินบาท") from None
+        if not cost.is_finite() or not 0 < cost <= Decimal("9999999999999999.99") or cost != cost.quantize(Decimal("0.01")):
+            raise ValueError("ต้นทุนต้องมากกว่า 0 และมีทศนิยมไม่เกิน 2 ตำแหน่ง")
+        if not acknowledged or not specifications_confirmed or not actor or len(actor) > 100 or not note or len(note) > 2000:
+            raise ValueError("กรุณาระบุผู้ตรวจ รายละเอียดหลักฐาน และยืนยันราคา สต็อก รุ่นและสเปกให้ครบ")
+        if type(available_quantity) is not int or available_quantity < 1:
+            raise ValueError("กรุณาระบุจำนวนพร้อมขายที่ตรวจสอบแล้ว")
+        with self.factory.begin() as session:
+            source = session.get(WebSupplierOffer, offer_id)
+            item = session.get(EnquiryItem, source.enquiry_item_id) if source else None
+            if item is None:
+                raise ValueError("ไม่พบข้อเสนอจากเว็บ")
+            enquiry = session.get(Enquiry, item.enquiry_id, with_for_update=True)
+            session.refresh(source)
+            session.refresh(item)
+            if enquiry.status not in {"NEW", "NO_VALID_OFFER", "NEEDS_CLARIFICATION", "OFFER_SELECTED", "WAITING_OFFER_CONFIRMATION"} or session.scalar(
+                    select(Quotation.id).where(Quotation.enquiry_id == enquiry.id).limit(1)):
+                raise ValueError("คำขอนี้ปิดแล้วหรือสร้างใบเสนอราคาแล้ว")
+            req_hash = requirements_hash(session, item)
+            if source.evidence_hash != evidence_hash or source.requirements_hash != req_hash or quantity != item.quantity:
+                raise ValueError("ข้อเสนอหรือจำนวนที่ต้องการเปลี่ยนแล้ว กรุณาเปิดรายการใหม่")
+            if source.evidence_hash != digest({"evidence": source.evidence_json, "requirements": source.requirements_hash,
+                                               "item_id": item.id}):
+                raise ValueError("หลักฐานต้นทางเปลี่ยนแล้ว กรุณาค้นเว็บใหม่")
+            if available_quantity < quantity:
+                raise ValueError("จำนวนพร้อมขายไม่พอกับจำนวนที่ลูกค้าต้องการ")
+            submission_key = digest({"offer": offer_id, "evidence_hash": evidence_hash, "quantity": quantity,
+                "cost": str(cost.quantize(Decimal("0.01"))), "available_quantity": available_quantity,
+                "actor": actor, "note": note})
+            existing = session.scalar(select(WebSupplierOffer).where(WebSupplierOffer.enquiry_item_id == item.id,
+                WebSupplierOffer.evidence_json["operator_review"]["submission_key"].astext == submission_key))
+            if existing:
+                self.validate(session, existing, item, now)
+                self._select(session, item, existing, actor)
+                return item.enquiry_id
+            if not source.is_current:
+                raise ValueError("ข้อเสนอนี้ถูกแทนที่แล้ว กรุณาตรวจรายการล่าสุด")
+            data = source.evidence_json
+            hard_mismatches = set(data.get("mismatched", [])) | {
+                check["requirement"] for check in data.get("checks", []) if check.get("status") == "mismatch"}
+            if hard_mismatches - {"stock_status", "quantity", "budget"}:
+                raise ValueError("หลักฐานระบุว่ารุ่นหรือสเปกไม่ตรงคำขอ กรุณาเลือกสินค้าที่ตรงก่อน")
+            from app.services.quotations import QuotationService
+            from app.services.google_supplier_search import required_checks
+            requirements = QuotationService._requirements(session, item)
+            if requirements.budget is not None and cost * quantity > requirements.budget:
+                raise ValueError("ต้นทุนรวมเกินงบที่ลูกค้าระบุ")
+            review = {"source_offer_id": source.id, "source_evidence_hash": source.evidence_hash,
+                "source_checked_at": source.checked_at.isoformat() if source.checked_at else None,
+                "actor": actor, "note": note, "checked_at": now.isoformat(), "submission_key": submission_key}
+            evidence = {**data, "unit_cost_thb": str(cost), "price_text": f"ผู้ตรวจยืนยันต้นทุน {cost} THB/หน่วย",
+                "stock_status": "in_stock", "stock_count": available_quantity,
+                "stock_text": f"In stock: {available_quantity} units (operator verified)",
+                "checked_at": now.isoformat(), "unverified": [], "mismatched": [],
+                "checks": [{"requirement": key, "status": "matched", "evidence": f"ผู้ตรวจ {actor} ยืนยัน: {note}"}
+                           for key in sorted(required_checks(requirements))], "operator_review": review}
+            row = self._record(session, item, evidence)
+            self.validate(session, row, item, now, confirmed=False)
+            source.is_current, source.is_selected = False, False
+            self._select(session, item, row, actor)
+            row.confirmed_at, row.confirmed_quantity = now, quantity
+            row.confirmed_by, row.confirmation_note = actor, note
+            session.add(WorkflowEvent(entity_type="WEB_OFFER", entity_id=row.id, event_type="WEB_OFFER_CONFIRMED",
+                payload_json={"evidence_hash": row.evidence_hash, "quantity": quantity, "note": note,
+                    "operator_review": review}, actor_type="LOCAL_USER", actor_id=actor, created_at=now))
+            return item.enquiry_id
+
+    def add_to_quote(self, offer_id, *, actor, unit_cost_thb=None, evidence_hash=None, quantity=None):
+        with self.factory() as session:
+            source = session.get(WebSupplierOffer, offer_id)
+            item = session.get(EnquiryItem, source.enquiry_item_id) if source else None
+            if item is None:
+                raise ValueError("ไม่พบรายการสินค้า")
+            if ((evidence_hash is not None and evidence_hash != source.evidence_hash)
+                    or (quantity is not None and quantity != item.quantity)):
+                raise ValueError("รายการหรือจำนวนเปลี่ยนแล้ว กรุณาเปิดรายการล่าสุด")
+            cost = source.unit_cost_thb if unit_cost_thb is None else unit_cost_thb
+            fingerprint, requested, item_id = source.evidence_hash, item.quantity, item.id
+            if cost is None:
+                raise ValueError("รายการนี้ยังไม่มีราคา กรุณาระบุต้นทุนต่อหน่วย")
+        self.review_and_select(offer_id, fingerprint, requested, unit_cost_thb=cost,
+            available_quantity=requested, acknowledged=True, specifications_confirmed=True,
+            note="ผู้ใช้งานยืนยันข้อมูลและกดเพิ่มเข้าใบเสนอราคา", actor=actor)
+        with self.factory() as session:
+            selected = session.scalar(select(WebSupplierOffer).where(WebSupplierOffer.enquiry_item_id == item_id,
+                WebSupplierOffer.evidence_json['operator_review']['source_offer_id'].as_integer() == offer_id,
+                WebSupplierOffer.confirmed_by == actor,
+                WebSupplierOffer.confirmation_note == "ผู้ใช้งานยืนยันข้อมูลและกดเพิ่มเข้าใบเสนอราคา"))
+            return selected.id
 
     def _select(self, session, item, row, actor):
         for other in session.scalars(select(WebSupplierOffer).where(WebSupplierOffer.enquiry_item_id == item.id)):

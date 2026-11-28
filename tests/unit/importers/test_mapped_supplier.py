@@ -43,6 +43,37 @@ def test_multiple_sheets_and_thai_columns_preserve_source_rows(tmp_path):
     assert rows[0].raw_values["รหัสสินค้า"] == "0012" and rows[0].is_valid
 
 
+def test_workbook_above_fifty_sheets_is_fully_inspected_and_parsed(tmp_path):
+    names = tuple(f"Stock {index}" for index in range(75))
+    path = workbook(tmp_path / "many-sheets.xlsx", ["SKU", "Cost", "Qty"], [["M185", 300, 2]], names=names)
+    tables = inspect_tables(path)
+    assert [sheet['name'] for sheet in tables[0]['sheets']] == list(names)
+    rows = parsed(path)
+    assert len(rows) == 75 and all(row.is_valid for row in rows)
+    assert {row.source_sheet for row in rows} == set(names)
+
+
+def test_operator_fixed_cost_imports_a_no_price_file_with_original_stock(tmp_path):
+    path = workbook(tmp_path / 'no-price.xlsx', ['SKU', 'Description', 'Qty'],
+        [['M185', 'Mouse', 5], ['M240', 'Bluetooth mouse', 7]])
+    table = inspect_tables(path)[0]
+    mapping = {**table['mapping'], 'cost': {'fixed_thb': '1000'}}
+    importer = MappedSupplierImporter('NEW', table, mapping, NOW)
+    rows = [importer.normalize(row) for row in importer.parse(path)]
+    assert all(row.is_valid and row.unit_cost_thb == Decimal('1000') for row in rows)
+    assert [row.stock_qty for row in rows] == [5, 7]
+    assert 'operator-defined fixed THB' in rows[0].unit_cost_raw
+    assert rows[0].raw_values == {'SKU': 'M185', 'Description': 'Mouse', 'Qty': 5}
+    assert table['mapping']['cost'] is None
+
+
+@pytest.mark.parametrize('value', [0, -1, 'NaN', 'Infinity', True, '0.001', '10000000000000000'])
+def test_invalid_operator_fixed_cost_is_rejected(value):
+    table = {'headers': ['SKU', 'Qty'], 'sheets': []}
+    with pytest.raises(ValueError, match='ต้นทุนคงที่'):
+        MappedSupplierImporter('NEW', table, {'sku': 0, 'stock': 1, 'cost': {'fixed_thb': value}}, NOW)
+
+
 def test_csv_different_delimiter_multiline_and_source_currency(tmp_path):
     path = tmp_path / "dealer.csv"
     path.write_text('Item Code;Dealer Price;Qty Ready;Model Description;Money;Checked On\n'

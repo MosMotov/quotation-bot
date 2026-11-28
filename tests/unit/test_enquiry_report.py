@@ -130,11 +130,12 @@ def test_selected_report_separates_snapshot_dates_price_tax_and_confirmation(mon
 
 def test_provisional_report_keeps_source_price_verbatim_and_has_no_quote_control(monkeypatch):
     from app.domain.schemas import DecisionResult
-    requirements = RequirementSet(request_type="SPECIFICATION", quantity=1, category="Notebook",
+    requirements = RequirementSet(request_type="SPECIFICATION", quantity=6, category="Notebook",
         brand="Dell", extra_constraints={"model": "Pro Max 16 MC16250", "keyboard_layout": "US QWERTY"})
     result = DecisionResult(enquiry_id=25, enquiry_item_id=1, status="NO_VALID_OFFER", explanation="No match")
     search = {"status": "FOUND", "searched_at": "2026-10-13T10:00:00+07:00", "offers": [{
         "supplier": "Example source", "product": "SNSMC1625008", "price_text": "124,790.98 THB EX VAT",
+        "checked_at": "2026-10-13T09:59:00+07:00",
         "stock_status": "in_stock", "stock_text": "In stock, count unconfirmed", "stock_count": None,
         "url": "https://supplier.example/item", "unverified": ["extra_constraints.keyboard_layout", "quantity"],
         "checks": [{"requirement": "extra_constraints.keyboard_layout", "status": "unverified",
@@ -143,7 +144,9 @@ def test_provisional_report_keeps_source_price_verbatim_and_has_no_quote_control
     text = "\n".join(messages)
     assert "ราคาตามหน้าเว็บ: 124,790.98 THB EX VAT" in text
     assert "สต็อกตามหน้าเว็บ: In stock, count unconfirmed" in text
+    assert "ร้านแจ้งว่ามีสินค้า โทรยืนยันว่าครบ 6 ชิ้น" in text
     assert "ยังยืนยันไม่ได้: คีย์บอร์ด, จำนวน" in text and "US QWERTY is unconfirmed" in text
-    assert "2026-10-13T10:00:00+07:00" in text and "https://supplier.example/item" in text
+    assert "2026-10-13T09:59:00+07:00" in text and "https://supplier.example/item" in text
+    assert "2026-10-13T10:00:00+07:00" not in text
     assert not controls and "ยอดรวม:" not in text
     factory.begin.assert_not_called()

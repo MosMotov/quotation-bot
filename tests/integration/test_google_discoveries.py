@@ -19,7 +19,7 @@ def test_refresh_stores_arbitrary_google_store_and_renders_uncertainty(postgres_
     offer = build_offer(page, page, analysis(stock_status="unknown", stock_count=None, stock_evidence=""), requirements())
     search = {"status": "FOUND", "discovery_source": "google", "offers": [offer],
               "search_results": [page], "query": "M185", "warnings": []}
-    monkeypatch.setattr("app.services.google_supplier_search.GoogleSupplierSearch.search", lambda self, req: search)
+    monkeypatch.setattr("app.services.google_supplier_search.GoogleSupplierSearch.search", lambda self, req, **kw: search)
     client = TestClient(create_app(factory, FixedTrialClock()))
     response = client.post(f"/enquiry-items/{result.enquiry_item_id}/refresh-web")
     assert response.status_code == 200
@@ -50,7 +50,7 @@ def test_confirmed_google_store_can_be_selected_in_quotation(postgres_session_fa
 def test_google_captcha_is_saved_and_shown_in_review_page(postgres_session_factory, monkeypatch):
     factory = postgres_session_factory
     result = mixed(factory)[2]
-    monkeypatch.setattr("app.services.google_supplier_search.GoogleSupplierSearch.search", lambda self, req: {
+    monkeypatch.setattr("app.services.google_supplier_search.GoogleSupplierSearch.search", lambda self, req, **kw: {
         "status": "FAILED", "offers": [], "discovery_source": "google", "error": "Google requires CAPTCHA"})
     response = TestClient(create_app(factory, FixedTrialClock())).post(
         f"/enquiry-items/{result.enquiry_item_id}/refresh-web")

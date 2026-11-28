@@ -1,6 +1,17 @@
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from app.web_auth import WebPasswordGate
+import pytest
+
+
+def test_public_deployment_cannot_silently_skip_enabled_password(monkeypatch):
+    from app.main import create_app
+    from app.config import get_settings
+    settings = get_settings().model_copy(update={"web_login_enabled": True, "web_login_password": None,
+                                                 "app_base_url": "https://quotation.example"})
+    monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    with pytest.raises(RuntimeError, match="Web login requires a password"):
+        create_app()
 
 
 def client():

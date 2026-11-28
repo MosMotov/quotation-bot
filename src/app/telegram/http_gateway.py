@@ -9,9 +9,10 @@ from app.telegram.gateway import ButtonRows
 
 
 class TelegramAPIError(RuntimeError):
-    def __init__(self, message, *, retry_after=0):
+    def __init__(self, message, *, retry_after=0, status=None):
         super().__init__(message)
         self.retry_after = retry_after
+        self.status = status
 
 
 class HttpTelegramGateway:
@@ -129,6 +130,7 @@ class HttpTelegramGateway:
                 retry_after = 0
             raise TelegramAPIError(
                 str(payload.get("description", "Telegram API rejected request")),
+                status=response.status_code,
                 retry_after=retry_after if isfinite(retry_after) and retry_after > 0 else 0,
             )
         return payload

@@ -1,5 +1,6 @@
 from sqlalchemy import func, select
 import json
+import pytest
 
 from app.clock import FixedTrialClock
 from app.domain.enums import EnquiryStatus
@@ -18,6 +19,29 @@ class BatchParser:
 
     def parse_many(self, source):
         return self.items
+
+
+def test_report_keeps_legacy_and_missing_requirement_rows_in_line_order(postgres_session_factory):
+    from app.persistence.models import EnquiryRequirement
+    from app.services.enquiry_report import EnquiryReportService
+
+    factory, clock = postgres_session_factory, FixedTrialClock()
+    _selected_comparison(factory)
+    inputs = [RequirementSet(request_type="EXACT_SKU", exact_sku=f"PROD-{n}", quantity=n) for n in (1, 2, 3)]
+    results = EnquiryDecisionService(factory, clock, parser=BatchParser(inputs)).process_enquiries(
+        {"request_id": "REPORT-LEGACY", "body": "three lines"})
+    with factory.begin() as session:
+        records = session.scalars(select(EnquiryRequirement).join(EnquiryItem)
+            .where(EnquiryItem.enquiry_id == results[0].enquiry_id).order_by(EnquiryItem.line_no)).all()
+        records[0].raw_extraction_json = {"requirements": {"quantity": 1, "brand": "parsed", "preferences": {}}}
+        records[1].raw_extraction_json = {}
+        records[1].brand = "legacy"
+        session.delete(records[2])
+    assert EnquiryReportService(factory, clock)._persisted_requirements(results[0].enquiry_id) == [
+        {"line_no": 1, "quantity": 1, "brand": "parsed"},
+        {"line_no": 2, "request_type": "EXACT_SKU", "exact_sku": "PROD-2", "quantity": 2, "brand": "legacy"},
+        {"line_no": 3, "request_type": "EXACT_SKU", "exact_sku": "PROD-3", "quantity": 3},
+    ]
 
 
 def test_enquiry_callback_queues_work_without_parsing(
@@ -146,27 +170,16 @@ def test_telegram_all_database_summary_precedes_buttons(
         postgres_session_factory, {"request_id": "ALL-DB", "body": "two items"}
     )
     service._classify_email(email_id, "enquiry")
-    query_messages = [m for m in gateway.messages if "สเปกที่ลูกค้าขอ" in m[1]]
-    summaries = [m for m in gateway.messages if not m[2] and "สเปกที่ลูกค้าขอ" not in m[1]]
-    controls = [m for m in gateway.messages if m[2]]
-    assert query_messages and summaries and controls
-    request_text = "\n".join(m[1] for m in query_messages)
-    assert f"1. {sku} ×1" in request_text and f"2. {sku} ×1" in request_text
-    assert "request_type" not in request_text and "exact_sku" not in request_text
-    text = "\n".join(m[1] for m in summaries)
-    assert "1." in text and "2." in text
-    assert text.count("พบใน database") == 2
+    message, = gateway.messages
+    text = message[1]
+    assert f"1. {sku} ×1" in text and f"2. {sku} ×1" in text
+    assert text.count("✅") == 2 and "request_type" not in text
     assert "localhost" not in text and "/comparisons/" not in text
-    query_index = gateway.messages.index(query_messages[0])
-    assert query_index < gateway.messages.index(summaries[0])
-    assert gateway.messages.index(controls[0]) > gateway.messages.index(summaries[-1])
+    assert sum(data.startswith("c:") for row in message[2] for _, data in row) == 2
     with postgres_session_factory() as session:
-        notification = session.scalar(
-            select(TelegramNotification).where(
-                TelegramNotification.dedupe_key.like("enquiry:%:requirements:0")
-            )
-        )
-        assert notification.message_kind == "ENQUIRY_REQUIREMENTS"
+        notifications = session.scalars(select(TelegramNotification).where(
+            TelegramNotification.message_kind == "ENQUIRY_RESULT")).all()
+        assert len(notifications) == 1
 
 
 def test_mixed_database_summary_lists_each_supplier_allocation(
@@ -184,9 +197,37 @@ def test_mixed_database_summary_lists_each_supplier_allocation(
     report = "\n".join(messages)
     assert "SUPPLIER_A ×2" in report
     assert "SUPPLIER_B ×3" in report
+    assert "ติดต่อร้านเพื่อยืนยันจำนวน" not in report
     assert "ราคาขายต่อหน่วย: ฿176.00 EX VAT" in report
     assert "- VAT:" in report and "- ยอดรวม:" in report
     assert "snapshot" in report and "วันที่" in report
+
+
+@pytest.mark.parametrize("stock_a,stock_b,labels", [
+    (2, 3, ("2 หน่วย", "3 หน่วย")),
+    (0, None, ("0 หน่วย", "ไม่ระบุจำนวน")),
+])
+def test_matching_sku_with_incomplete_stock_is_visible(postgres_session_factory, tmp_path, stock_a, stock_b, labels):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.services.enquiry_report import EnquiryReportService
+    from app.services.supplier_options import comparison_options
+    from tests.integration.test_quotations import _mixed_source_comparison
+
+    factory, clock = postgres_session_factory, FixedTrialClock()
+    result = _mixed_source_comparison(factory, tmp_path, quantity=6, stock_a=stock_a, stock_b=stock_b)
+    messages, controls = EnquiryReportService(factory, clock).build([result])
+    report = "\n".join(messages)
+    assert "พบสินค้าตรงสเปกใน supplier · ติดต่อร้านเพื่อยืนยันจำนวน 6 หน่วย" in report
+    for supplier, label in zip(("SUPPLIER_A", "SUPPLIER_B"), labels):
+        line = next(line for line in report.splitlines() if line.startswith(f"- {supplier} ·"))
+        assert "SKU TRIAL-AT14-U7-32-512-P3" in line and f"สต็อกที่แจ้ง {label}" in line
+    assert result.status == EnquiryStatus.NO_VALID_OFFER and not result.allocations and not controls
+    with factory() as session:
+        assert comparison_options(session, result.comparison_id) == []
+    page = TestClient(create_app(factory, clock)).get(f"/enquiries/{result.enquiry_id}")
+    assert page.status_code == 200 and 'id="supplier-stock"' in page.text
+    assert "SUPPLIER_A" in page.text and "SUPPLIER_B" in page.text
 
 
 def test_model_column_is_enforced_as_a_specification_constraint(postgres_session_factory):
@@ -198,15 +239,20 @@ def test_model_column_is_enforced_as_a_specification_constraint(postgres_session
         product.attributes_json = {key: value for key, value in product.attributes_json.items() if key != "model"}
         session.commit()
     assert model
-    for suffix, requested_model, status in [
-        ("MATCH", model, EnquiryStatus.OFFER_SELECTED),
-        ("MISMATCH", "Different model", EnquiryStatus.NO_VALID_OFFER),
+    for suffix, requested_model, quantity, status in [
+        ("MATCH", model, 1, EnquiryStatus.OFFER_SELECTED),
+        ("MISMATCH", "Different model", 1, EnquiryStatus.NO_VALID_OFFER),
+        ("MISMATCH-LOW-STOCK", "Different model", 10000, EnquiryStatus.NO_VALID_OFFER),
     ]:
         service = EnquiryDecisionService(postgres_session_factory, FixedTrialClock(), parser=BatchParser([
-            RequirementSet(request_type="SPECIFICATION", quantity=1, category=category, brand=brand,
+            RequirementSet(request_type="SPECIFICATION", quantity=quantity, category=category, brand=brand,
                            extra_constraints={"model": requested_model})]))
         result = service.process_enquiries({"request_id": f"MODEL-{suffix}", "body": requested_model})[0]
         assert result.status == status
+        if suffix == "MISMATCH-LOW-STOCK":
+            from app.services.enquiry_report import supplier_stock_leads
+            with postgres_session_factory() as session:
+                assert supplier_stock_leads(session, [result.comparison_id]) == []
 
 
 def test_enquiry_persists_the_exact_ai_contract(postgres_session_factory, monkeypatch):
@@ -268,7 +314,7 @@ def test_mixed_summary_searches_only_missing_and_reuses_evidence(
     assert calls == ["UNKNOWN-X"]
     assert len(gateway.messages) == count
     text = "\n".join(m[1] for m in gateway.messages)
-    assert "1." in text and "2." in text and "ไม่พบข้อเสนอที่ผ่านเงื่อนไข" in text
+    assert "1." in text and "2." in text and "ยังไม่พบข้อเสนอ" in text
 
 
 def test_new_supplier_snapshot_removes_omitted_skus_from_enquiry(
@@ -400,7 +446,7 @@ def test_batch_confirmations_do_not_replace_other_item(postgres_session_factory)
 
 
 def test_partial_summary_delivery_retries_before_any_confirmation(
-    postgres_session_factory, tmp_path
+    postgres_session_factory, tmp_path, monkeypatch
 ):
     import pytest
 
@@ -426,42 +472,30 @@ def test_partial_summary_delivery_retries_before_any_confirmation(
                 raise TelegramAPIError("connection interrupted")
             return super().send_message(chat_id, text, buttons)
 
+    from app.services.enquiry_report import message_parts
+    monkeypatch.setattr("app.services.telegram_workflow.message_parts", lambda blocks: message_parts(blocks, limit=400))
     gateway = InterruptedGateway()
     service = _service(postgres_session_factory, gateway, tmp_path)
     service.enquiry_parser = BatchParser(
-        [RequirementSet(request_type="EXACT_SKU", exact_sku=sku, quantity=1)] * 35
+        [RequirementSet(request_type="EXACT_SKU", exact_sku=sku, quantity=1)] * 8
     )
-    email_id = _email(
-        postgres_session_factory, {"request_id": "LONG-REPORT", "body": "many items"}
-    )
+    email_id = _email(postgres_session_factory, {"request_id": "LONG-REPORT", "body": "many items"})
     with pytest.raises(TelegramAPIError):
         service.process_enquiry_email(email_id)
     assert not any(message[2] for message in gateway.messages)
     service.process_enquiry_email(email_id)
-    query_messages = [m[1] for m in gateway.messages if "สเปกที่ลูกค้าขอ" in m[1]]
-    summaries = [
-        m[1] for m in gateway.messages if not m[2] and "สเปกที่ลูกค้าขอ" not in m[1]
-    ]
-    assert len(query_messages) > 1
-    assert [message.split("\n", 1)[0].rsplit("(", 1)[1].rstrip(")")
-            for message in query_messages] == [f"{i}/{len(query_messages)}" for i in range(1, len(query_messages) + 1)]
-    restored_query = "\n".join(query_messages)
-    for i in range(1, 36):
-        assert sum(line.startswith(f"{i}. ") for line in restored_query.splitlines()) == 1
-    assert "request_type" not in restored_query
-    text = "\n".join(summaries)
-    for i in range(1, 36):
+    text = "\n".join(message[1] for message in gateway.messages)
+    for i in range(1, 9):
         assert sum(line.startswith(f"{i}. ") for line in text.splitlines()) == 1
-    first_control = next(i for i, m in enumerate(gateway.messages) if m[2])
-    assert first_control == len(summaries) + len(query_messages)
-    assert gateway.messages.index(next(m for m in gateway.messages if "สเปกที่ลูกค้าขอ" in m[1])) == 0
+    assert [i for i, message in enumerate(gateway.messages) if message[2]] == [len(gateway.messages) - 1]
+    assert gateway.messages[-1][1].startswith("คำขอ #")
 
 
-def test_web_discoveries_and_errors_are_reported_without_quote_buttons(
+def test_web_discoveries_and_errors_are_compact_and_store_choices_open_on_demand(
     postgres_session_factory, tmp_path
 ):
     from app.telegram.fake import FakeTelegramGateway
-    from tests.integration.test_telegram_workflow import _email, _service
+    from tests.integration.test_telegram_workflow import _callback, _email, _service
 
     _selected_comparison(postgres_session_factory)
 
@@ -473,21 +507,15 @@ def test_web_discoveries_and_errors_are_reported_without_quote_buttons(
                     "offers": [],
                     "error": "Web search timed out",
                 }
-            return {
-                "status": "FOUND",
-                "offers": [
-                    {
-                        "supplier": "ร้านไทย",
-                        "product": "UNKNOWN-WEB",
-                        "price_text": "2,000 THB",
-                        "stock_text": "พร้อมส่ง แต่ไม่ระบุจำนวนคงเหลือ",
-                        "stock_status": "in_stock",
-                        "stock_count": None,
-                        "unverified": ["quantity"],
-                        "url": "https://supplier.co.th/item",
-                    }
-                ],
-            }
+            offer = {"supplier": "ร้านไทย", "product": "UNKNOWN-WEB", "price_text": "2,000 THB",
+                     "unit_cost_thb": "2000", "stock_text": "พร้อมส่ง แต่ไม่ระบุจำนวนคงเหลือ",
+                     "stock_status": "in_stock", "stock_count": None, "unverified": ["quantity"],
+                     "url": "https://supplier.co.th/item"}
+            return {"status": "FOUND", "discovery_source": "google", "offers": [
+                offer,
+                {**offer, "url": "https://shop.example/item"},
+                {**offer, "url": "https://supplier.co.uk/item", "price_text": "£100"},
+            ]}
 
     gateway = FakeTelegramGateway()
     service = _service(postgres_session_factory, gateway, tmp_path)
@@ -500,11 +528,18 @@ def test_web_discoveries_and_errors_are_reported_without_quote_buttons(
     )
     email_id = _email(postgres_session_factory, {"request_id": "WEB-REPORT"})
     service.process_enquiry_email(email_id)
-    text = "\n".join(m[1] for m in gateway.messages)
-    assert "พบแหล่งสินค้าจากเว็บ" in text and "https://supplier.co.th/item" in text
-    assert "ยังยืนยันไม่ได้: จำนวน" in text
-    assert "ค้นเว็บไม่สำเร็จ" in text
-    assert all(m[2] is None for m in gateway.messages)
+    message, = gateway.messages
+    assert "ร้านไทย" in message[1] and "เช็กว่าครบ 1 ชิ้น" in message[1]
+    assert "ค้นเว็บไม่สำเร็จ" in message[1]
+    buttons = [button for row in message[2] for button in row]
+    assert not any(data.startswith("w:") for _, data in buttons)
+    show_stores = next(data for label, data in buttons if label == "1. ดู 2 ร้าน")
+    service.handle_update(_callback(8300, show_stores))
+    service.handle_update(_callback(8301, show_stores))
+    assert len(gateway.messages) == 2
+    choices = [data for row in gateway.messages[-1][2] for _, data in row]
+    assert choices[1::2] == ["https://supplier.co.th/item", "https://shop.example/item"]
+    assert all(data.startswith("w:") for data in choices[::2])
 
 
 def test_telegram_cannot_confirm_before_summary_is_delivered(
@@ -592,8 +627,7 @@ def test_recovered_enquiry_worker_cannot_send_results(
         queue, "original", {"PROCESS_ENQUIRY": EnquiryJobHandler(workflow)}
     )
     assert worker.run_once()
-    assert gateway.messages
-    assert all("สเปกที่ลูกค้าขอ" in message[1] for message in gateway.messages)
+    assert not gateway.messages
     with postgres_session_factory() as session:
         stored = session.get(Job, job.id)
         assert stored.status == "RUNNING"

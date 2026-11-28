@@ -1,27 +1,12 @@
-# Mobile access
+# จัดการงานจาก Telegram
 
-Current mock demo: `WEB_LOGIN_ENABLED=false` in `.env.local` allows access without a password,
-as requested by the owner. This preference survives start-mobile.ps1. To require the saved
-credentials again, set `WEB_LOGIN_ENABLED=true` and restart the local services.
+ส่งชื่อรุ่น สเปก หรือไฟล์ supplier ในแชททำงานตามปกติ ใช้ /history และ /quotes เพื่อดูห้ารายการล่าสุด และ /status เพื่อตรวจว่าบอทพร้อมทำงาน กดปุ่มใต้ผลค้นหาเพื่อเลือกสินค้า เพิ่มเอง สร้าง Preview หรืออนุมัติเอกสาร
 
-Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\start-mobile.ps1` from the project folder.
-It stops the local stack before exposing a tunnel, configures the password gate, starts a native
-Windows cloudflared process, updates APP_BASE_URL in .env.local, and starts the Windows stack.
-PostgreSQL remains the only Docker service. Existing price/PEAK settings are preserved.
+พิมพ์ /menu แล้วกดหน้าที่ต้องการสำหรับงานตาราง ค้นประวัติ ตรวจหลักฐาน ดาวน์โหลดเอกสาร หรือดูคิวงาน เมื่อ Quick Tunnel เปลี่ยนที่อยู่ ให้เรียก /menu ใหม่เพื่อรับลิงก์ปัจจุบัน
 
-The browser requests a username and password. Credentials are generated once in
-`secrets/mobile-login.json` and reused on subsequent starts. Never put them in a URL or Telegram message.
-All application routes, documents and APIs require credentials when WEB_LOGIN_ENABLED is true.
-Browser mutations also require a matching Origin header. Use HTTPS for mobile access.
+## การติดตั้งบน Windows
 
-Quick Tunnel addresses change on each fresh start. Use the URL printed by the script;
-new Telegram responses use it. Previous Telegram messages retain their original links.
-The computer and cloudflared must stay running. If cloudflared exits, rerun start-mobile.ps1;
-it synchronizes the new URL and restarts the workers. It is not silently restarted with a stale URL.
-
-`powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-mobile.ps1` closes external access only.
-Local services and password protection stay enabled. Stopping the local stack also makes the tunnel
-unable to serve application data. Do not remove WEB_LOGIN_PASSWORD while a tunnel is running.
-
-No domain or Cloudflare account is required for this temporary setup. Quick Tunnels are intended
-for testing and have no uptime guarantee: https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/
+- เปิด PostgreSQL ตาม AGENTS.md แล้วรัน start-mobile.ps1 ครั้งแรก สคริปต์เก็บการเปิดโหมดมือถือใน data/mobile-enabled หลังจากนั้น start-demo.bat เปิด Cloudflare พร้อมแอปและบอท
+- ตัวดูแลบริการเปิด tunnel ใหม่หากโปรแกรมหยุด บอทอ่านที่อยู่ที่ Cloudflare ออกให้ตอนสร้างปุ่ม ลิงก์ในข้อความที่ส่งไปแล้วผูกกับที่อยู่เดิม
+- stop-mobile.ps1 ปิด tunnel และการเปิดโหมดมือถืออัตโนมัติ ใช้ APP_LOCAL_PORT เพื่อเลือกพอร์ตภายในของแอป การติดตั้งแบบโดเมนถาวรใช้ APP_BASE_URL ที่เป็น HTTPS
+- เดโม Mock ใช้ WEB_LOGIN_ENABLED=false ตามการตั้งค่าของเจ้าของ ผู้ที่มี URL จึงเข้าหน้าจัดการได้ การเปิด WEB_LOGIN_ENABLED=true ใช้บัญชีใน secrets/mobile-login.json

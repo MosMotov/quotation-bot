@@ -16,7 +16,7 @@ from app.clock import SystemBangkokClock
 from app.persistence.models import Job, WorkerHeartbeat
 
 logger = logging.getLogger(__name__)
-WORKERS = ('job-worker', 'gmail-worker', 'telegram-worker')
+WORKERS = ('job-worker', 'research-worker', 'catalogue-worker', 'gmail-worker', 'telegram-worker')
 JOB_STATUSES = ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED', 'CANCELLED')
 
 
@@ -129,8 +129,10 @@ class WorkerMonitor:
 
 
 def worker_health(factory, now, *, stale_seconds=45):
+    from app.config import get_settings
+    services = [service for service in WORKERS if service != 'gmail-worker' or get_settings().email_intake_enabled]
     workers = {}
-    for service in WORKERS:
+    for service in services:
         with factory() as session:
             instances = session.scalars(select(WorkerHeartbeat).where(WorkerHeartbeat.service == service)
                 .order_by(WorkerHeartbeat.started_at.desc()).limit(10)).all()

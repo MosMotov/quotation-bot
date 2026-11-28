@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block content %}
+<p>กรอกราคาขายต่อหน่วยเป็นบาทตามรูปแบบ VAT ของใบเสนอราคา เมื่อบันทึกแล้ว กลับไปกดสร้าง Preview ใน Telegram</p>
+{% macro fields(row) %}
+{% for key, value in link_fields.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+{% if row %}<input type="hidden" name="item_id" value="{{ row.id }}">{% endif %}
+<label>รายการในคำขอ
+  <select name="enquiry_item_id">
+    <option value="">เพิ่มบรรทัดใหม่นอกคำขอเดิม</option>
+    {% for item in originals %}
+    <option value="{{ item.id }}" data-quantity="{{ item.quantity or '' }}" {% if row and row.enquiry_item_id == item.id %}selected{% endif %}>
+      รายการ {{ item.line_no }}{% if item.exact_sku %} · {{ item.exact_sku }}{% endif %} · {{ item.quantity or 'ไม่ระบุจำนวน' }}
+    </option>
+    {% endfor %}
+  </select>
+</label>
+<label>ชื่อสินค้า / บริการ <input required name="description" maxlength="256" value="{{ row.description if row else '' }}"></label>
+<label>จำนวน <input required name="quantity" type="number" min="1" max="1000000" step="1" value="{{ row.quantity if row else '' }}"></label>
+<label>ราคาขายต่อหน่วย (บาท) <input required name="unit_selling_price" type="number" min="0.01" step="0.01" value="{{ row.unit_selling_price if row else '' }}"></label>
+<label>SKU <input name="sku" maxlength="100" value="{{ row.sku or '' if row else '' }}"></label>
+<label>หมายเหตุภายใน <input name="note" maxlength="500" value="{{ row.note or '' if row else '' }}"></label>
+{% endmacro %}
+<form method="post" action="{{ request.url.path }}" class="card">
+  <h2>เพิ่มรายการ</h2>
+  <input type="hidden" name="submission_key" value="{{ submission_key }}">
+  {{ fields(none) }}
+  <button type="submit">บันทึกรายการ</button>
+</form>
+{% for row in manual_items %}
+<form method="post" action="{{ request.url.path }}" class="card">
+  <h2>{{ row.description }}</h2>
+  {{ fields(row) }}
+  <button type="submit">บันทึกการแก้ไข</button>
+  <button type="submit" name="action" value="remove" formnovalidate>นำรายการออก</button>
+</form>
+{% endfor %}
+<script>
+for (const field of document.querySelectorAll('select[name="enquiry_item_id"]')) {
+  field.addEventListener('change', () => {
+    const quantity = field.selectedOptions[0].dataset.quantity;
+    if (quantity) field.form.elements.quantity.value = quantity;
+  });
+}
+</script>
+{% endblock %}

@@ -135,6 +135,7 @@ class CatalogueOffer(BaseModel):
     identifier_aliases: list[str] = Field(default_factory=list)
     id: int
     sku_normalized: str
+    product_name: str | None = None
     manufacturer_part_number: str | None = None
     brand: str | None
     category: str
@@ -189,6 +190,7 @@ class PriceCalculation(BaseModel):
 
 class SelectionResult(BaseModel):
     status: EnquiryStatus
+    catalogue_only_sku: str | None = None
     candidates: list[CandidateEvaluation] = Field(default_factory=list)
     selected: CandidateEvaluation | None = None
     allocations: list[CandidateEvaluation] = Field(default_factory=list)

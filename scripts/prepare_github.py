@@ -17,7 +17,7 @@ ROOT_FILES = {
     "activate-restore.ps1", "backup-local.ps1", "check-system.ps1", "install-local.ps1",
     "local-process-helpers.ps1", "restore-local.ps1", "start-demo.bat", "start-local.ps1",
     "stop-demo.bat", "stop-local.ps1", "reset-demo.bat", "supervise-local.ps1",
-    "start-mobile.ps1", "stop-mobile.ps1",
+    "start-mobile.ps1", "stop-mobile.ps1", "install.ps1",
 }
 DOCS = {
     "ARCHITECTURE_AND_LIMITATIONS.md", "LOCAL_MAINTENANCE.md", "RUNTIME_MONITORING.md",
@@ -84,6 +84,8 @@ PUBLIC_AGENTS = Path(__file__).with_name("public_agents.md").read_text(encoding=
 
 def allowed(name):
     path = Path(name)
+    if name in {"deployment/profile.box", ".github/workflows/installation-key.yml"}:
+        return True
     if any(part.startswith(".") or part == "__pycache__" or part.endswith(".egg-info") for part in path.parts):
         return name in {".env.example", ".env.local.example", ".env.uat.example", ".dockerignore"}
     if name in ROOT_FILES:
@@ -247,7 +249,7 @@ def prepare(source, destination):
                 # OneDrive placeholders are regular files; directory links/junctions are unsafe.
                 if path.is_symlink() or path.is_dir():
                     raise ValueError("Source contains a link or junction; remove it before preparing")
-        folders[:] = [name for name in folders if not name.startswith(".") and name not in {"__pycache__", "data", "secrets", "output", "tmp", "build", "dist"} and not name.endswith(".egg-info")]
+        folders[:] = [name for name in folders if (not name.startswith(".") or name == ".github") and name not in {"__pycache__", "data", "secrets", "output", "tmp", "build", "dist", "backups"} and not name.endswith(".egg-info")]
         for name in files:
             path = root / name
             relative = path.relative_to(source).as_posix()

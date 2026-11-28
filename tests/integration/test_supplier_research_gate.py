@@ -16,6 +16,41 @@ from tests.integration.test_enquiry_batch import BatchParser
 from tests.integration.test_quotations import _selected_comparison
 
 
+def test_catalogue_match_without_supplier_snapshot_reports_model_and_continues_search(postgres_session_factory):
+    from sqlalchemy import update
+    from app.persistence.models import SupplierImport
+    factory, clock = postgres_session_factory, FixedTrialClock()
+    initial = _selected_comparison(factory)
+    with factory.begin() as session:
+        sku = session.scalar(select(ComparisonCandidate.sku_normalized).where(
+            ComparisonCandidate.comparison_id == initial, ComparisonCandidate.is_selected.is_(True)))
+        session.execute(update(SupplierImport).values(is_current=False))
+    req = RequirementSet(request_type="EXACT_SKU", exact_sku=sku, quantity=1)
+    decisions = EnquiryDecisionService(factory, clock, parser=BatchParser([req]))
+    result = decisions.process_enquiries({"request_id": "CATALOGUE-ONLY", "body": sku})
+    external = Mock()
+    external.search.return_value = {"status": "NOT_FOUND", "offers": []}
+    parts, controls = EnquiryReportService(factory, clock, external).build(result)
+    assert any(sku in part and "รอราคาและสต็อกจาก supplier" in part for part in parts)
+    assert not controls
+    external.search.assert_called_once()
+
+
+def test_code_with_different_separators_is_only_a_supplier_hint(postgres_session_factory):
+    from app.services.enquiry_report import supplier_code_suggestions
+    factory = postgres_session_factory
+    initial = _selected_comparison(factory)
+    with factory() as session:
+        sku = session.scalar(select(ComparisonCandidate.sku_normalized).where(
+            ComparisonCandidate.comparison_id == initial, ComparisonCandidate.is_selected.is_(True)))
+        req = RequirementSet(request_type="EXACT_SKU", exact_sku=sku, quantity=1)
+        assert not supplier_code_suggestions(session, req)
+        different = sku[:2] + " " + sku[2:]
+        hints = supplier_code_suggestions(session, req.model_copy(update={"exact_sku": different}))
+        assert any(row['sku'] == sku for row in hints)
+        assert not supplier_code_suggestions(session, req.model_copy(update={"exact_sku": different + "/XL"}))
+
+
 @pytest.mark.parametrize("review_required", [False, True])
 def test_deadline_resumes_web_without_discarding_supplier_research(postgres_session_factory, tmp_path, review_required):
     from datetime import timedelta
@@ -62,6 +97,15 @@ def test_deadline_resumes_web_without_discarding_supplier_research(postgres_sess
     report.build(results)
     external.search.assert_not_called()
     clock.instant += timedelta(seconds=1)
+    # The initial waiting message already delivered the same supplier comparison.
+    from app.persistence.models import WorkflowEvent
+    from app.services.response_timing import result_fingerprint
+    with factory.begin() as session:
+        session.add(WorkflowEvent(entity_type='ENQUIRY', entity_id=results[0].enquiry_id,
+            event_type='ENQUIRY_RESULTS_DELIVERED', payload_json={
+                'result_fingerprint': result_fingerprint(results),
+                'comparison_ids': [result.comparison_id for result in results]},
+            actor_type='SYSTEM', created_at=clock.now()))
     workflow = Mock()
     workflow._requires_summary.return_value = True
     workflow.deliver_enquiry_results.side_effect = lambda values, **kwargs: report.build(values)
@@ -74,6 +118,17 @@ def test_deadline_resumes_web_without_discarding_supplier_research(postgres_sess
     assert "ครบเวลารอเบื้องต้น" in "\n".join(parts)
     external.search.assert_called_once()
     with factory() as session:
+        from app.persistence.models import WorkflowEvent
+        from scripts.supplier_outcomes import report as outcome_report
+        events = session.scalars(select(WorkflowEvent).where(
+            WorkflowEvent.event_type == "EXTERNAL_SUPPLIER_SEARCH",
+            WorkflowEvent.entity_type == "ENQUIRY_ITEM",
+            WorkflowEvent.entity_id == results[0].enquiry_item_id)).all()
+        assert len(events) == 1
+        assert events[0].payload_json["reason"] == "INCOMPLETE_SUPPLIER_EVIDENCE"
+        summary = outcome_report(session)
+        assert summary["counts"]["external_search_incomplete_evidence"] == 1
+        assert summary["counts"]["supplier_all_items"] == 1
         assert session.get(Job, timer_id).status == "SUCCEEDED"
         record = session.scalar(select(EnquiryRequirement).where(EnquiryRequirement.enquiry_item_id == results[0].enquiry_item_id))
         updated = record.raw_extraction_json["supplier_knowledge_research"]
@@ -103,6 +158,7 @@ def test_external_search_waits_for_supplier_research_then_resumes(postgres_sessi
     parts, controls = report.build(results)
     external.search.assert_not_called()
     assert "datasheet" in "\n".join(parts) and not controls
+    assert any(sku in part and "รอตรวจสเปก" in part for part in parts)
     discovery, knowledge = Mock(), Mock()
     discovery.search.return_value = ({"results": [], "error_code": "SERPER_AUTH_FAILED"} if discovery_failure
         else {"results": [{"url": "https://example.com/spec"}]})
@@ -128,10 +184,12 @@ def test_external_search_waits_for_supplier_research_then_resumes(postgres_sessi
     with factory() as session:
         resume = session.scalar(select(Job).where(Job.job_type == "REEVALUATE_ENQUIRY"))
         assert resume is not None and resume.entity_id == results[0].enquiry_id
+    with factory.begin() as session:
+        session.get(Job, resume.id).available_at = clock.now()
     assert worker.run_once()
     assert not worker.run_once()
     latest = decisions.process_enquiries(source)
-    assert latest[0].comparison_id != results[0].comparison_id
+    assert latest[0].comparison_id == results[0].comparison_id
     with factory() as session:
         record = session.scalar(select(EnquiryRequirement).where(EnquiryRequirement.enquiry_item_id == latest[0].enquiry_item_id))
         state = research_state(session, record.raw_extraction_json["supplier_knowledge_research"])

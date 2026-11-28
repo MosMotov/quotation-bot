@@ -31,6 +31,7 @@ while ($MaxCycles -eq 0 -or $cycles -lt $MaxCycles) {
         $processes = @(Get-CimInstance Win32_Process)
         foreach ($entry in $entries) {
             if ($entry.name -eq "supervisor") { continue }
+            if ($entry.name -eq "mobile-tunnel" -and -not (Test-Path -LiteralPath (Join-Path $root "data\mobile-enabled"))) { continue }
             if ($entry.name -notmatch '^[a-z0-9-]+$') { throw "Invalid service name in registry." }
             if (-not $states.ContainsKey($entry.name)) {
                 $states[$entry.name] = @{ failures = 0; next = [datetime]::MinValue; started = Get-Date }

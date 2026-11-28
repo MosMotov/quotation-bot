@@ -50,6 +50,33 @@ def test_research_timing_tracks_children_failures_missing_and_shared_runs(postgr
         assert result['settled_ms'] is None
 
 
+def test_partial_comparison_history_cannot_claim_research_settled(postgres_session_factory):
+    from app.clock import FixedTrialClock
+    from app.persistence.models import Comparison, EnquiryItem
+    from app.services.response_timing import research_timing
+    from tests.integration.test_quotations import _selected_comparison
+
+    factory, now = postgres_session_factory, FixedTrialClock().now()
+    comparison_id = _selected_comparison(factory)
+    with factory.begin() as session:
+        original = session.get(Comparison, comparison_id)
+        enquiry_id = session.get(EnquiryItem, original.enquiry_item_id).enquiry_id
+        missing = Comparison(enquiry_item_id=original.enquiry_item_id,
+            catalogue_version_id=original.catalogue_version_id, evaluation_time=now,
+            status=original.status, started_at=now, completed_at=now, created_at=now)
+        session.add(missing)
+        session.flush()
+        result = research_timing(session, enquiry_id, now)
+        assert result['status'] == 'UNKNOWN'
+        assert result['settled_ms'] is None and result['missing_snapshots'] == 1
+        session.add(WorkflowEvent(entity_type='COMPARISON', entity_id=missing.id,
+            event_type='SUPPLIER_SEARCH_METRICS', payload_json={'research_job_ids': []},
+            actor_type='SYSTEM', created_at=now))
+        session.flush()
+        result = research_timing(session, enquiry_id, now)
+        assert result['status'] == 'NOT_REQUIRED' and result['missing_snapshots'] == 0
+
+
 def test_delivery_timing_ignores_ack_and_deduplicates_completed_batch(postgres_session_factory, tmp_path):
     factory = postgres_session_factory
     gateway, workflow, worker, _ = setup(factory, tmp_path, [])
@@ -93,7 +120,11 @@ def test_failed_delivery_has_first_result_but_no_completed_batch(postgres_sessio
         RequirementSet(request_type='EXACT_SKU', exact_sku=sku, quantity=1)))
     def fail(*args, **kwargs):
         raise RuntimeError('delivery interrupted')
-    monkeypatch.setattr(workflow, 'send_web_offer_choices', fail)
+    original = workflow._send_action_message
+    def send_then_fail(*args, **kwargs):
+        original(*args, **kwargs)
+        fail()
+    monkeypatch.setattr(workflow, '_send_action_message', send_then_fail)
     workflow.handle_update(message(100, text='Quote product'))
     assert worker.run_once()
     with factory() as session:

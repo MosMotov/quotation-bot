@@ -1,5 +1,5 @@
 import argparse
-from datetime import datetime, timezone
+from app.clock import utc_now
 from hashlib import sha256
 import json
 from pathlib import Path, PurePosixPath
@@ -153,10 +153,10 @@ def backup(destination):
             required += connection.scalar(text("SELECT pg_database_size(current_database())"))
         if shutil.disk_usage(target).free < required + 256 * 1024 * 1024:
             raise ValueError("Insufficient free space for database and file backup")
-        name = datetime.now(timezone.utc).strftime("backup-%Y%m%dT%H%M%SZ-") + uuid4().hex[:8]
+        name = utc_now().strftime("backup-%Y%m%dT%H%M%SZ-") + uuid4().hex[:8]
         stage = target / (name + ".partial")
         stage.mkdir()
-        manifest = {"format": 1, "created_at": datetime.now(timezone.utc).isoformat(), "server": server,
+        manifest = {"format": 1, "created_at": utc_now().isoformat(), "server": server,
             "source_root": str(root), "mappings": mappings, "missing_source_references": missing,
             "secrets_included": False, "files": [], "file_settings": {}, "directory_settings": {}}
         print("Verifying source database rows...", file=sys.stderr, flush=True)

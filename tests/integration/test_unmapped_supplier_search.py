@@ -73,4 +73,6 @@ def test_unmapped_supplier_rows_remain_visible_and_mapping_resumes_enquiries(pos
     printer = service.process_enquiry({"request_id": "Printer"})
     assert printer.status == "NO_VALID_OFFER"
     with factory() as session:
-        assert not session.scalars(select(ComparisonCandidate).where(ComparisonCandidate.comparison_id == printer.comparison_id)).all()
+        candidates = session.scalars(select(ComparisonCandidate).where(
+            ComparisonCandidate.comparison_id == printer.comparison_id)).all()
+        assert all(not candidate.is_eligible for candidate in candidates)

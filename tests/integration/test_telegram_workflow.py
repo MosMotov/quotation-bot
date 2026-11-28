@@ -49,6 +49,7 @@ def _email(factory, payload: dict) -> int:
 
 def _service(factory, gateway, tmp_path) -> TelegramWorkflowService:
     return TelegramWorkflowService(
+        email_intake_enabled=True,
         factory=factory,
         clock=FixedTrialClock(),
         gateway=gateway,
@@ -58,7 +59,7 @@ def _service(factory, gateway, tmp_path) -> TelegramWorkflowService:
         / "04_Quotation_Template"
         / "Draft_Quotation_Template.xlsx",
         output_dir=tmp_path,
-        app_base_url="http://localhost:8000",
+        app_base_url="https://quotation.example",
         pdf_exporter=_test_pdf_exporter,
     )
 
@@ -87,6 +88,23 @@ def test_only_allowed_operator_can_trigger_callbacks(
     with postgres_session_factory() as session:
         receipt = session.scalar(select(TelegramUpdateReceipt))
         assert receipt.status == "UNAUTHORIZED"
+
+
+def test_management_commands_reply_in_chat_without_creating_enquiries(postgres_session_factory, tmp_path):
+    factory = postgres_session_factory
+    comparison_id = _selected_comparison(factory)
+    quote = QuotationService(factory, FixedTrialClock()).confirm_offer(comparison_id)
+    gateway = FakeTelegramGateway()
+    service = _service(factory, gateway, tmp_path)
+    for i, command in enumerate(("/history", "/quotes", "/status"), 1):
+        service.handle_update({"update_id": i, "message": {"message_id": i, "text": command,
+            "from": {"id": 101}, "chat": {"id": 202}}})
+    assert "คำขอล่าสุด" in gateway.messages[0][1]
+    assert quote.quote_number in gateway.messages[1][1]
+    assert gateway.messages[1][2][0][0][1] == f"https://quotation.example/quotations/{quote.quotation_id}"
+    assert "บริการที่ต้องตรวจ" in gateway.messages[2][1]
+    with factory() as session:
+        assert session.scalar(select(func.count()).select_from(Enquiry)) == 1
 
 
 def test_not_enquiry_is_idempotent_and_creates_no_enquiry(
@@ -128,8 +146,8 @@ def test_full_pitch_flow_creates_quote_once_sends_pdf_and_approves_exact_version
     assert gateway.documents[0][1].suffix == ".pdf"
     assert len(gateway.photos) == 1
     assert gateway.photos[0][1].suffix == ".png"
-    assert gateway.photos[0][3] == [
-        [("✅ อนุมัติ", f"q:{version_id}:a"), ("❌ ไม่อนุมัติ", f"q:{version_id}:r")]
+    assert gateway.photos[0][3][0] == [
+        ("✅ อนุมัติ", f"q:{version_id}:a"), ("❌ ไม่อนุมัติ", f"q:{version_id}:r")
     ]
     assert gateway.documents[0][3] is None
 
@@ -173,7 +191,7 @@ def test_notification_and_enquiry_processing_are_deduplicated(
         len([message for message in gateway.messages if "New email" in message[1]]) == 1
     )
     assert any(
-        "พบใน database" in message[1] and "สต็อก" in message[1]
+        message[1].startswith("คำขอ #") and "สต็อก" in message[1]
         for message in gateway.messages
     )
     with postgres_session_factory() as session:
@@ -233,7 +251,7 @@ def test_stale_quote_callback_cannot_decide_newer_version(
         )
 
 
-def test_clarification_and_no_offer_results_are_rendered(
+def test_clarification_and_unavailable_supplier_stock_are_rendered(
     postgres_session_factory, tmp_path
 ) -> None:
     _selected_comparison(postgres_session_factory)
@@ -251,8 +269,8 @@ def test_clarification_and_no_offer_results_are_rendered(
     service.handle_update(_callback(41, f"e:{no_offer_id}:y"))
 
     rendered = "\n".join(message[1] for message in gateway.messages)
-    assert "Needs clarification" in rendered
-    assert "No valid offer" in rendered
+    assert "ขอข้อมูลเพิ่ม · ระบุประเภทสินค้า" in rendered
+    assert "ร้านแจ้ง 0 · เช็กว่าครบ 6 ชิ้น" in rendered
 
 
 def test_reject_callback_updates_exact_pending_version(

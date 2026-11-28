@@ -83,6 +83,8 @@ class PeakPayloadBuilder:
         identities = {}
         # Transaction-scoped identity locks must be acquired in the same order across quotations.
         for line in sorted(lines, key=lambda row: row.sku.strip().upper()):
+            if getattr(line, "manual_item_id", None) is not None:
+                continue
             sku = line.sku.strip().upper()
             if sku in identities:
                 continue
@@ -90,7 +92,7 @@ class PeakPayloadBuilder:
             identities[sku] = self._identity(session, "PRODUCT", sku, version.created_at, values)
         products = []
         for line in lines:
-            products.append({"productId": identities[line.sku.strip().upper()],
+            products.append({"productId": None if getattr(line, "manual_item_id", None) is not None else identities[line.sku.strip().upper()],
                 "description": line.description, "quantity": line.quantity,
                 "price": line.unit_selling_price, "discount": "0", "vatType": version.vat_type})
         issued = version.created_at.astimezone(BANGKOK).date()

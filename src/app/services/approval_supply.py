@@ -9,6 +9,7 @@ from app.persistence.models import (CatalogueProduct, CatalogueVersion, EnquiryI
     QuotationLineSupplierAllocation, WebSupplierOffer)
 from app.services.decisions import EnquiryDecisionService
 from app.services.knowledge_rollout import mode_for
+from app.services.manual_quotation import draft_readiness
 from app.services.supplier_catalogue import supplier_offers
 from app.services.web_offers import WebOfferService
 
@@ -18,17 +19,30 @@ def validate_approval_supply(service, session, version):
     lines = session.scalars(select(QuotationLine).where(QuotationLine.quotation_version_id == version.id)).all()
     if not lines:
         raise ValueError("Quotation has no lines to validate")
+    from app.persistence.models import Quotation
+    quote = session.get(Quotation, version.quotation_id)
+    readiness = draft_readiness(session, quote.enquiry_id, version.id)
+    if readiness["missing"]:
+        raise ValueError("ใบเสนอราคายังขาดรายการตามคำขอ " + ", ".join(map(str, readiness["missing"])))
+    if readiness["manual_changed"]:
+        raise ValueError("รายการที่เพิ่มเองเปลี่ยนแล้ว กรุณาสร้าง Preview ใหม่")
     allocations = defaultdict(list)
     for allocation in session.scalars(select(QuotationLineSupplierAllocation).where(
             QuotationLineSupplierAllocation.quotation_line_id.in_([line.id for line in lines]))):
         allocations[allocation.quotation_line_id].append(allocation)
     quantities, stocks, web_entries = defaultdict(int), {}, defaultdict(list)
     for line in lines:
+        if line.manual_item_id is not None and line.enquiry_item_id is None:
+            continue
         item = session.get(EnquiryItem, line.enquiry_item_id)
         requirements = service._requirements(session, item, quantity=line.quantity,
             sku=line.sku if item.request_type == "EXACT_SKU" else None)
         if requirements.budget is not None and tax_totals(line.line_total, version.tax_status, version.vat_type)[1] > requirements.budget:
             raise ValueError("Quotation including VAT exceeds customer budget")
+        if line.manual_item_id is not None:
+            if item.quantity != line.quantity:
+                raise ValueError("จำนวนในคำขอเปลี่ยน กรุณาแก้รายการที่เพิ่มเอง")
+            continue
         if line.web_offer_id is not None:
             offer = session.get(WebSupplierOffer, line.web_offer_id)
             if offer is None:

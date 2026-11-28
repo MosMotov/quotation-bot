@@ -39,6 +39,53 @@ class MutableClock:
         self.instant += timedelta(**kwargs)
 
 
+def test_reevaluation_bursts_merge_and_updates_during_running_are_not_lost(postgres_session_factory):
+    factory, clock = postgres_session_factory, MutableClock()
+    queue = DurableJobQueue(factory, clock)
+    with factory.begin() as session:
+        first = queue.enqueue_reevaluation(session, 100, "evidence:1")
+        first_id, due = first.id, first.available_at
+    clock.advance(seconds=1)
+    with factory.begin() as session:
+        merged = queue.enqueue_reevaluation(session, 100, "evidence:2")
+        assert merged.id == first_id and merged.available_at == due
+    clock.advance(seconds=4)
+    running = queue.claim("first")
+    assert running.payload_json["revision"] == "evidence:2"
+    with factory.begin() as session:
+        next_job = queue.enqueue_reevaluation(session, 100, "evidence:3")
+        assert next_job.id != first_id
+    queue.succeed(first_id, worker_id="first")
+    clock.advance(seconds=5)
+    assert queue.claim("next").payload_json["revision"] == "evidence:3"
+
+
+def test_concurrent_reevaluation_requests_merge_under_one_enquiry_lock(postgres_session_factory):
+    queue = DurableJobQueue(postgres_session_factory, MutableClock())
+    def enqueue(revision):
+        with postgres_session_factory.begin() as session:
+            return queue.enqueue_reevaluation(session, 101, revision).id
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        ids = list(pool.map(enqueue, ["review:1", "review:2", "review:3"]))
+    assert len(set(ids)) == 1
+
+
+def test_worker_lane_claims_and_recovers_only_its_own_jobs(postgres_session_factory):
+    clock = MutableClock()
+    all_jobs = DurableJobQueue(postgres_session_factory, clock, lease_seconds=30)
+    research = all_jobs.enqueue("ANALYSE_PRODUCT_DOCUMENT")
+    request = all_jobs.enqueue("PROCESS_TELEGRAM_TEXT")
+    foreground = DurableJobQueue(postgres_session_factory, clock, lease_seconds=30, job_types=["PROCESS_TELEGRAM_TEXT"])
+    background = DurableJobQueue(postgres_session_factory, clock, lease_seconds=30, job_types=["ANALYSE_PRODUCT_DOCUMENT"])
+    assert background.claim("research").id == research.id
+    assert foreground.claim("request").id == request.id
+    clock.advance(seconds=31)
+    assert foreground.recover_stale() == 1
+    with postgres_session_factory() as session:
+        assert session.get(Job, research.id).status == "RUNNING"
+    assert background.recover_stale() == 1
+
+
 def test_interactive_work_precedes_bulk_enrichment_without_losing_fifo(postgres_session_factory):
     queue = DurableJobQueue(postgres_session_factory, MutableClock())
     bulk = queue.enqueue("DISCOVER_PRODUCT_DOCUMENTS", {"requested_keys": []})

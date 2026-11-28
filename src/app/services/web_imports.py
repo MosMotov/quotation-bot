@@ -17,6 +17,7 @@ from app.persistence.models import AuditEvent
 from app.services.imports import CatalogueImportService, SupplierImportService
 from app.services.jobs import DurableJobQueue
 
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 @dataclass(frozen=True, slots=True)
 class ImportPreview:
@@ -62,8 +63,12 @@ class WebImportService:
         preview_dir = self._temporary / token
         preview_dir.mkdir()
         path = preview_dir / safe_filename
-        path.write_bytes(content)
-        rows = [importer.normalize(raw) for raw in importer.parse(path)]  # type: ignore[attr-defined]
+        try:
+            path.write_bytes(content)
+            rows = [importer.normalize(raw) for raw in importer.parse(path)]  # type: ignore[attr-defined]
+        except Exception:
+            rmtree(preview_dir)
+            raise
         sample = [
             {
                 "row": row.source_row,
@@ -96,10 +101,14 @@ class WebImportService:
         pending = self._pending.pop(token, None)
         if pending is None:
             raise KeyError("preview token is missing or already confirmed")
-        result = SupplierImportService(
-            self.factory, self.clock, self.registry, research_queue=DurableJobQueue(self.factory, self.clock)
-        ).import_file(pending.supplier_code, pending.path)
-        self._audit("SUPPLIER_IMPORT", result.import_id, result.model_dump(mode="json"))
+        try:
+            result = SupplierImportService(
+                self.factory, self.clock, self.registry, research_queue=DurableJobQueue(self.factory, self.clock)
+            ).import_file(pending.supplier_code, pending.path)
+            self._audit("SUPPLIER_IMPORT", result.import_id, result.model_dump(mode="json"))
+        except Exception:
+            self._pending[token] = pending
+            raise
         pending.path.unlink(missing_ok=True)
         pending.path.parent.rmdir()
         return result
@@ -144,5 +153,5 @@ class WebImportService:
             raise ValueError("only .xlsx workbooks are supported")
         if not content:
             raise ValueError("uploaded workbook is empty")
-        if len(content) > 20 * 1024 * 1024:
+        if len(content) > MAX_UPLOAD_BYTES:
             raise ValueError("uploaded workbook exceeds 20 MB")

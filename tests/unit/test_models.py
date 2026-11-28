@@ -37,6 +37,7 @@ EXPECTED_TABLES = {
     "quotations",
     "quotation_versions",
     "quotation_lines",
+    "manual_quotation_items",
     "quotation_line_supplier_allocations",
     "approvals",
     "external_documents",
