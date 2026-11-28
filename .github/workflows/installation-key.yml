@@ -4,9 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       request:
+        description: Installation request identifier
         required: true
         type: string
       recipient:
+        description: Ephemeral public key of the installing process
         required: true
         type: string
 permissions: {}
@@ -17,7 +19,9 @@ jobs:
     outputs:
       reply: ${{ steps.wrap.outputs.reply }}
     steps:
-      - run: python3 -m venv "$RUNNER_TEMP/crypto" && "$RUNNER_TEMP/crypto/bin/pip" install --only-binary=:all: PyNaCl==1.6.2 cffi==2.0.0 pycparser==2.23
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --only-binary=:all: PyNaCl==1.6.2 cffi==2.0.0 pycparser==2.23
       - id: wrap
         env:
           KEY: ${{ secrets.QUOTATION_DEPLOY_KEY }}
