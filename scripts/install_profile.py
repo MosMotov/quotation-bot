@@ -69,8 +69,12 @@ def restore(root, key):
         ports = []
         for preferred in [5432, int(profile["config"].get("APP_LOCAL_PORT", 8000)), 8010]:
             sock = stack.enter_context(socket.socket())
+            # Windows Docker forwarding can accept a bind to a port it already serves.
+            with socket.socket() as probe:
+                probe.settimeout(0.4)
+                busy = probe.connect_ex(("127.0.0.1", preferred)) == 0
             try:
-                sock.bind(("127.0.0.1", preferred))
+                sock.bind(("127.0.0.1", 0 if busy else preferred))
             except OSError:
                 sock.bind(("127.0.0.1", 0))
             ports.append(sock.getsockname()[1])
