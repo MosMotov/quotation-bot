@@ -60,8 +60,9 @@ if ($docker) {
 }
 
 $appPort = [int](& $python -c "from app.config import get_settings; print(get_settings().app_local_port)")
-if ($LASTEXITCODE -ne 0 -or $appPort -eq 8010) { throw "Invalid app port." }
-foreach ($port in @($appPort, 8010)) {
+$mockPort = [int](& $python -c "from app.config import get_settings; print(get_settings().mock_local_port)")
+if ($LASTEXITCODE -ne 0 -or $appPort -eq $mockPort) { throw "Invalid app or mock port." }
+foreach ($port in @($appPort, $mockPort)) {
     if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
         throw "Port $port is already in use. Stop the existing service before starting the local stack."
     }
@@ -79,7 +80,7 @@ if (-not (Test-Path -LiteralPath "data\installed-profile")) {
 }
 
 $entries = @(
-    @{ name = "mock-quotation"; args = @("-m", "uvicorn", "mock_quotation.main:app", "--host", "127.0.0.1", "--port", "8010") },
+    @{ name = "mock-quotation"; args = @("-m", "uvicorn", "mock_quotation.main:app", "--host", "127.0.0.1", "--port", "$mockPort") },
     @{ name = "app"; args = @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "$appPort") },
     @{ name = "job-worker"; args = @("-m", "app.jobs.worker", "--lane", "interactive") },
     @{ name = "research-worker"; args = @("-m", "app.jobs.worker", "--lane", "background") },

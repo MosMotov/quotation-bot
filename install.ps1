@@ -1,5 +1,6 @@
-param([switch]$PrepareOnly)
+param([switch]$PrepareOnly, [switch]$Standby)
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 Set-Location -LiteralPath $PSScriptRoot
 if (-not [Environment]::Is64BitOperatingSystem) { throw '64-bit Windows is required.' }
 if ((Test-Path .env.local) -and -not (Test-Path data/installed-profile)) { throw 'Existing configuration detected. Run this installer from a fresh clone.' }
@@ -11,7 +12,8 @@ function Install-Tool($id) {
 }
 function Download-Checked($url, $target, $digest) {
     if ((Test-Path $target) -and ((Get-FileHash $target).Hash -eq $digest)) { return }
-    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile "$target.download"
+    & curl.exe --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 180 --output "$target.download" $url
+    if ($LASTEXITCODE) { throw 'Could not download the pinned tool.' }
     if ((Get-FileHash "$target.download").Hash -ne $digest) { throw 'Download failed checksum verification.' }
     Move-Item -Force -LiteralPath "$target.download" -Destination $target
 }
@@ -87,11 +89,22 @@ if (-not $running) {
     if ($LASTEXITCODE) { throw 'Startup failed.' }
 }
 & docker compose ps
-& $venv scripts/install_profile.py activate
-if ($LASTEXITCODE) { throw 'Could not activate Telegram on this machine.' }
 for ($try = 0; $try -lt 12; $try++) {
     $report = (& $venv -m app.ops.check --json) | ConvertFrom-Json
-    if ($report.status -eq 'ok') { Write-Host 'Ready. Open Telegram and send /menu.'; return }
+    if ($report.status -eq 'ok') {
+        & $venv scripts/install_profile.py verify
+        if ($LASTEXITCODE -eq 0) {
+            if ($Standby) {
+                if (-not (Test-Path data/telegram-standby)) { throw 'This installation is already active.' }
+                Write-Host 'Standby installation verified. The existing bot still receives enquiries.'
+                return
+            }
+            & $venv scripts/install_profile.py activate
+            if ($LASTEXITCODE) { throw 'Could not activate Telegram on this machine.' }
+            Write-Host 'Ready. Open Telegram and send /menu.'
+            return
+        }
+    }
     Start-Sleep 5
 }
 $report.checks | Where-Object status -ne ok | Format-Table name,status

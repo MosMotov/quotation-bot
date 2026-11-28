@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-quotation}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup_local.py first}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - ${DEMO_DATA_DIR:-./data}/postgres:/var/lib/postgresql/data
       - ./docker/postgres/init-test-db.sql:/docker-entrypoint-initdb.d/10-create-test-db.sql:ro

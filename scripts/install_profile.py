@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import subprocess
 import sys
 import time
@@ -63,8 +64,21 @@ def restore(root, key):
     if profile["version"] != 1:
         raise ValueError("Unsupported deployment profile")
     password = secrets.token_hex(24)
-    db = {"POSTGRES_DB": "quotation", "POSTGRES_USER": "quotation", "POSTGRES_PASSWORD": password}
-    config = {**profile["config"], **db, "DATABASE_URL": f"postgresql+psycopg://quotation:{password}@127.0.0.1:5432/quotation",
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        ports = []
+        for preferred in [5432, int(profile["config"].get("APP_LOCAL_PORT", 8000)), 8010]:
+            sock = stack.enter_context(socket.socket())
+            try:
+                sock.bind(("127.0.0.1", preferred))
+            except OSError:
+                sock.bind(("127.0.0.1", 0))
+            ports.append(sock.getsockname()[1])
+    pg, app, mock = ports
+    db = {"POSTGRES_DB": "quotation", "POSTGRES_USER": "quotation", "POSTGRES_PASSWORD": password, "POSTGRES_PORT": str(pg)}
+    config = {**profile["config"], **db, "DATABASE_URL": f"postgresql+psycopg://quotation:{password}@127.0.0.1:{pg}/quotation",
+              "APP_LOCAL_PORT": str(app), "APP_BASE_URL": f"http://127.0.0.1:{app}",
+              "MOCK_LOCAL_PORT": str(mock), "QUOTATION_PROVIDER_URL": f"http://127.0.0.1:{mock}",
               "MOCK_QUOTATION_DB": "data/mock-quotation.sqlite3", "DEMO_DATA_DIR": "./data"}
     files = {root / ".env": "".join(f"{k}={v}\n" for k,v in db.items())}
     # python-dotenv single quotes preserve punctuation and literal dollar signs in provider tokens.
@@ -122,12 +136,31 @@ def activate(root):
     (root / "data/telegram-standby").unlink(missing_ok=True)
 
 
+def verify(root):
+    from app.config import get_settings
+    from app.services.mobile_links import mobile_origin
+    config = get_settings()
+    os.environ["QUOTATION_TUNNEL_LOG"] = str(root / "data/logs/mobile-tunnel.err.bootstrap.log")
+    url = mobile_origin(config.app_base_url)
+    if not url:
+        raise RuntimeError("Waiting for the public Telegram menu address")
+    import httpx
+    with httpx.Client(timeout=12) as client:
+        if client.get(url + "/health").status_code != 200:
+            raise RuntimeError("Public health check did not succeed")
+        result = client.get("https://api.telegram.org/bot" + config.telegram_bot_token + "/getMe")
+        if result.status_code != 200 or not result.json().get("ok"):
+            raise RuntimeError("Telegram declined the configured bot credential")
+
+
 if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["team"]:
             restore_team(ROOT)
         elif sys.argv[1:] == ["activate"]:
             activate(ROOT)
+        elif sys.argv[1:] == ["verify"]:
+            verify(ROOT)
         elif not (ROOT / "data/installed-profile").is_file():
             restore(ROOT, retrieve_key())
     except Exception as exc:

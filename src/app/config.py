@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     telegram_poll_timeout_seconds: int = 30
     app_base_url: str = "http://localhost:8000"
     app_local_port: int = Field(default=8000, ge=1, le=65535)
+    mock_local_port: int = Field(default=8010, ge=1, le=65535)
     web_login_username: str = "quotation"
     web_login_enabled: bool = True
     web_login_password: SecretStr | None = None

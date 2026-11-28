@@ -1,5 +1,6 @@
 import pytest
 import httpx
+import io
 
 from app.config import Settings
 from app.telegram.fake import FakeTelegramGateway
@@ -13,6 +14,26 @@ class RecordingWorkflow:
 
     def handle_update(self, update) -> None:
         self.seen.append(update)
+
+
+@pytest.mark.parametrize("registered,standby", [("another", True), ("this", False)])
+def test_poll_conflict_yields_only_to_a_registered_replacement(tmp_path, monkeypatch, registered, standby):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "telegram-installation-id").write_text("this")
+    import json
+    monkeypatch.setattr("app.telegram.worker.urlopen", lambda *a, **kw: io.BytesIO(
+        json.dumps([{"payload": {"installation": registered}}]).encode()))
+    calls = []
+    def conflict(request):
+        calls.append(request)
+        return httpx.Response(409, json={"ok": False, "description": "Conflict"})
+    worker = TelegramWorker(HttpTelegramGateway("test", httpx.Client(transport=httpx.MockTransport(conflict))),
+                            RecordingWorkflow(), 1, sleep=lambda _: None)
+    worker.run(max_cycles=2)
+    assert (data / "telegram-standby").exists() == standby
+    assert len(calls) == (1 if standby else 2)
 
 
 def test_worker_advances_offset_after_each_handled_update() -> None:
